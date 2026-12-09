@@ -154,3 +154,20 @@ crantcli root-info 720575940610453042 --json
     `check-cave` and `root-info <root_id>` need both SeaTable and CAVE access;
     `root-info --pos x,y,z` needs only SeaTable, because it never queries CAVE.
     `cave-history` needs only CAVE access.
+
+!!! warning "`lookup-column` was removed in v0.23.0"
+    `crantcli lookup-column` was deprecated in v0.22.4 and removed in v0.23.0,
+    so invoking it now fails with `unknown command "lookup-column" for "crantcli"`.
+    Use `crantcli root-info` instead:
+
+    ```bash
+    # before
+    crantcli lookup-column 720575940610453042
+    crantcli lookup-column --pos 100.5,200.3,300.1
+
+    # now
+    crantcli root-info 720575940610453042
+    crantcli root-info --pos 100.5,200.3,300.1
+    ```
+
+    Pass `--json` when a script parses the output.

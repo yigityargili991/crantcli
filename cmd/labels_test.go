@@ -323,10 +323,13 @@ func TestLabelsBareCommandPrintsHelp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bare labels returned error: %v", err)
 	}
-	for _, want := range []string{"Usage:", "--clean", "--all", "--older-than", "--labels-hook", "removes its labels from any saved/shared state", "state-transfer --labels", "v0.25.0"} {
+	for _, want := range []string{"Usage:", "--clean", "--all", "--older-than", "--labels-hook", "removes its labels from any saved/shared state"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("bare labels help lacks %q:\n%s", want, stdout)
 		}
+	}
+	if strings.Contains(stdout, "state-transfer") {
+		t.Errorf("bare labels help still mentions removed state-transfer:\n%s", stdout)
 	}
 }
 

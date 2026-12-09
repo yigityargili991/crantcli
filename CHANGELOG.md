@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Removed
+
+- Remove `crantcli state-transfer`, deprecated in v0.22.4. Invoking it now
+  fails with `unknown command "state-transfer" for "crantcli"`. Use
+  `crantcli add --clipboard-ids` instead (pass `--replace` to replace existing
+  layer segments rather than appending; with a `--state` file or piped JSON and
+  no `--output`, `add` writes JSON to stdout rather than copying a URL to the
+  clipboard).
+- Remove `crantcli lookup-column`, deprecated in v0.22.4. Invoking it now fails
+  with `unknown command "lookup-column" for "crantcli"`. Use
+  `crantcli root-info <root_id>` or `crantcli root-info --pos x,y,z` instead
+  (with `--json` for machine-readable output).
+
 ## v0.22.4 - 2026-11-23
 
 ### Added

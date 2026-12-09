@@ -2764,3 +2764,22 @@ func TestAddClipboardIDsLabelsUseMetadata(t *testing.T) {
 		}
 	})
 }
+
+// TestStateTransferIsRemoved completes the retirement v0.22.4 began. The
+// command is gone rather than hidden, so scripts still invoking it fail loudly
+// with Cobra's unknown-command error while add --clipboard-ids carries on.
+// TODO(v0.27.0): Remove this test once the state-transfer retirement window has passed.
+func TestStateTransferIsRemoved(t *testing.T) {
+	for _, cmd := range rootCmd.Commands() {
+		if cmd.Name() == "state-transfer" {
+			t.Fatal("state-transfer should be removed, not hidden or deprecated")
+		}
+	}
+	_, _, err := executeRootForTest(t, "state-transfer")
+	if err == nil || !strings.Contains(err.Error(), `unknown command "state-transfer"`) {
+		t.Fatalf("executing state-transfer error = %v, want unknown command error", err)
+	}
+	if addCmd.Flags().Lookup("clipboard-ids") == nil {
+		t.Fatal("the documented replacement add --clipboard-ids is missing")
+	}
+}

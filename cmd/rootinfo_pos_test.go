@@ -366,3 +366,21 @@ func TestRootInfoCommandRejectsNegativeHistoryLimit(t *testing.T) {
 		t.Fatalf("negative --history-limit created clients: data=%d cave=%d", stubs.dataCalls, stubs.caveCalls)
 	}
 }
+
+// TestLookupColumnIsRemoved completes the retirement v0.22.4 began. The
+// command is gone rather than hidden, so scripts still invoking it fail loudly
+// with Cobra's unknown-command error while root-info and --pos carry on.
+func TestLookupColumnIsRemoved(t *testing.T) {
+	for _, cmd := range rootCmd.Commands() {
+		if cmd.Name() == "lookup-column" {
+			t.Fatal("lookup-column should be removed, not hidden or deprecated")
+		}
+	}
+	_, _, err := executeRootForTest(t, "lookup-column", "--pos", "1,2,3")
+	if err == nil || !strings.Contains(err.Error(), `unknown command "lookup-column"`) {
+		t.Fatalf("executing lookup-column error = %v, want unknown command error", err)
+	}
+	if rootInfoCmd.Flags().Lookup("pos") == nil {
+		t.Fatal("the documented replacement root-info --pos is missing")
+	}
+}
