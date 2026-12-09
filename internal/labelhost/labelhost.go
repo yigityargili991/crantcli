@@ -21,12 +21,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -44,6 +47,27 @@ const (
 
 	kindGist = "gist"
 	kindHook = "hook"
+
+	gistDescription = "crantcli labels"
+	gistFileName    = "info"
+
+	// gistCreatedFields reduces gh's answer to the gist POST to the two fields
+	// crantcli reads, encoded as one JSON string. gh prints a string result
+	// raw, so the line stays plain JSON even when CLICOLOR_FORCE or
+	// GH_FORCE_TTY make gh colorize JSON written to a pipe (which would leave
+	// the new gist's id unreadable, so it could not be rolled back), and gh
+	// does not echo the whole info file back.
+	gistCreatedFields = `{id: .id, raw_url: .files["` + gistFileName + `"].raw_url} | tojson`
+
+	// gistDeleteWorkers bounds the gh processes deleting gists at once: enough
+	// to overlap their network latency, few enough that a large cleanup neither
+	// fans out without limit nor trips GitHub's secondary rate limits.
+	gistDeleteWorkers = 4
+
+	// ghExitAuth is the exit status gh documents (`gh help exit-codes`) for a
+	// command that needs authentication when none is configured. gh decides it
+	// locally, before sending any request.
+	ghExitAuth = 4
 )
 
 // Published describes a hosted segment_properties info file.
@@ -113,49 +137,105 @@ func Publish(hookCmd string, info []byte) (Published, error) {
 	return publishGist(info)
 }
 
-// EnsureGistAvailable verifies the gh CLI is installed and authenticated. Only
-// the default (gist) backend needs it.
+// EnsureGistAvailable verifies the gh CLI is installed. Only the default (gist)
+// backend needs it.
+//
+// It starts no process. gh checks its own credentials on every call and, when
+// it has none, exits with ghExitAuth before sending any request, so the gist
+// publish doubles as the authentication check. A `gh auth status` preflight
+// would add a process and a round trip to GitHub per configured account to
+// every --labels run, only to repeat that check. Publish reports a missing or
+// rejected login with 'gh auth login' guidance, and a cleanup stops deleting
+// gists at the first such failure and keeps every entry, so an unauthenticated
+// gh changes no state. Callers should print anything that says a gist was
+// published only once Publish has succeeded.
 func EnsureGistAvailable() error {
 	if _, err := exec.LookPath("gh"); err != nil {
 		return fmt.Errorf("the GitHub CLI (gh) is required for --labels without --labels-hook; install it from https://cli.github.com and run 'gh auth login'")
 	}
-	if _, err := run(nil, "gh", "auth", "status"); err != nil {
-		return fmt.Errorf("gh is not authenticated; run 'gh auth login': %w", err)
-	}
 	return nil
 }
 
+// gistRequest is the body of the POST that creates a secret gist.
+type gistRequest struct {
+	Description string              `json:"description"`
+	Public      bool                `json:"public"`
+	Files       map[string]gistFile `json:"files"`
+}
+
+type gistFile struct {
+	Content string `json:"content"`
+}
+
+// createdGist holds the fields gistCreatedFields selects.
+type createdGist struct {
+	ID     string `json:"id"`
+	RawURL string `json:"raw_url"`
+}
+
 func publishGist(info []byte) (Published, error) {
-	tmpDir, err := os.MkdirTemp("", "crant-segprops-")
+	body, err := json.Marshal(gistRequest{
+		Description: gistDescription,
+		Public:      false,
+		Files:       map[string]gistFile{gistFileName: {Content: string(info)}},
+	})
 	if err != nil {
-		return Published{}, fmt.Errorf("creating temp dir: %w", err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	infoPath := filepath.Join(tmpDir, "info")
-	if err := os.WriteFile(infoPath, info, 0o644); err != nil {
-		return Published{}, fmt.Errorf("writing temp info file: %w", err)
+		return Published{}, fmt.Errorf("encoding gist request: %w", err)
 	}
 
-	out, err := run(nil, "gh", "gist", "create", infoPath, "--desc", "crantcli labels")
+	// One POST creates the gist and answers with its id and raw URL, so the
+	// info needs no temp file and the raw URL no second API call.
+	out, err := run(body, "gh", "api", "--method", "POST", "gists", "--input", "-", "--jq", gistCreatedFields)
 	if err != nil {
+		if isGHAuthError(err) {
+			return Published{}, fmt.Errorf("gh is not authenticated; run 'gh auth login': %w", err)
+		}
 		return Published{}, fmt.Errorf("creating gist: %w", err)
 	}
-	id := parseGistID(string(out))
-	if id == "" {
+
+	var created createdGist
+	decodeErr := json.Unmarshal(out, &created)
+	if created.ID == "" {
+		// Without an id there is no gist to roll back.
+		if decodeErr != nil {
+			return Published{}, fmt.Errorf("reading created gist from gh output %q: %w", strings.TrimSpace(string(out)), decodeErr)
+		}
 		return Published{}, fmt.Errorf("could not determine gist id from gh output: %q", strings.TrimSpace(string(out)))
 	}
+	if decodeErr != nil {
+		return Published{}, cleanupCreatedGist(created.ID, fmt.Errorf("reading created gist %s from gh output: %w", created.ID, decodeErr))
+	}
+	if !strings.HasSuffix(created.RawURL, "/"+gistFileName) {
+		return Published{}, cleanupCreatedGist(created.ID, fmt.Errorf("unexpected gist raw url %q (want a .../%s path)", created.RawURL, gistFileName))
+	}
+	base := strings.TrimSuffix(created.RawURL, gistFileName)
+	return Published{URL: base + "|neuroglancer-precomputed:", ID: created.ID, Kind: kindGist}, nil
+}
 
-	rawOut, err := run(nil, "gh", "api", "gists/"+id, "--jq", `.files["info"].raw_url`)
-	if err != nil {
-		return Published{}, cleanupCreatedGist(id, fmt.Errorf("reading gist raw url: %w", err))
+// isGHAuthError reports whether a gh call failed because gh has no usable
+// credentials: none are configured (gh exits with ghExitAuth), or GitHub
+// rejected the configured token as invalid, expired or revoked (HTTP 401,
+// which gh reports with exit status 1).
+func isGHAuthError(err error) bool {
+	var exit interface{ ExitCode() int }
+	if errors.As(err, &exit) && exit.ExitCode() == ghExitAuth {
+		return true
 	}
-	raw := strings.TrimSpace(string(rawOut))
-	if !strings.HasSuffix(raw, "/info") {
-		return Published{}, cleanupCreatedGist(id, fmt.Errorf("unexpected gist raw url %q (want a .../info path)", raw))
-	}
-	base := strings.TrimSuffix(raw, "info")
-	return Published{URL: base + "|neuroglancer-precomputed:", ID: id, Kind: kindGist}, nil
+	return strings.Contains(err.Error(), "HTTP 401")
+}
+
+// isGHRateLimited reports whether GitHub refused a gh call under its primary or
+// secondary rate limits.
+func isGHRateLimited(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "rate limit") || strings.Contains(msg, "http 429")
+}
+
+// haltsGistDeletes reports whether a failed gist delete means the deletes not
+// yet started would fail the same way: gh has no usable credentials, or GitHub
+// is rate limiting the account, and more requests would only extend the limit.
+func haltsGistDeletes(err error) bool {
+	return isGHAuthError(err) || isGHRateLimited(err)
 }
 
 func cleanupCreatedGist(id string, cause error) error {
@@ -296,20 +376,6 @@ func splitHookFields(s string) ([]string, error) {
 		flush()
 	}
 	return fields, nil
-}
-
-// parseGistID extracts the gist ID (last path segment) from gh's output URL.
-func parseGistID(out string) string {
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.Contains(line, "gist.github.com/") {
-			continue
-		}
-		line = strings.TrimRight(line, "/")
-		parts := strings.Split(line, "/")
-		return parts[len(parts)-1]
-	}
-	return ""
 }
 
 type entry struct {
@@ -511,26 +577,31 @@ func clean(all bool, age time.Duration, hookCmd string) (int, int, error) {
 	}
 
 	cutoff := nowFunc().Add(-age)
+	var expired []int
+	for i, e := range entries {
+		if all || !e.CreatedAt.After(cutoff) {
+			expired = append(expired, i)
+		}
+	}
+	// Only a successful delete proves the resource is gone. Every failure -- a
+	// transient network error, or an ambiguous HTTP 404 (which GitHub also
+	// returns for a still-existing secret gist when the current token can't
+	// access it, e.g. after an account switch or a lost `gist` scope) -- keeps
+	// the entry so a later run can retry. Dropping on a 404 would orphan a live
+	// gist we simply can't see right now. Hook cleanups follow the same rule via
+	// their documented exit-code contract.
+	gone := deleteEntries(entries, expired, hookCmd)
+
+	// Split in manifest order, whatever order the deletes finished in, so the
+	// manifest and the retired ledger stay deterministic.
 	kept := make([]entry, 0, len(entries))
 	var deleted []entry
-	for _, e := range entries {
-		expired := all || !e.CreatedAt.After(cutoff)
-		if !expired {
+	for i, e := range entries {
+		if gone[i] {
+			deleted = append(deleted, e)
+		} else {
 			kept = append(kept, e)
-			continue
 		}
-		// Only a successful delete proves the resource is gone. Every failure --
-		// a transient network error, or an ambiguous HTTP 404 (which GitHub also
-		// returns for a still-existing secret gist when the current token can't
-		// access it, e.g. after an account switch or a lost `gist` scope) -- keeps
-		// the entry so a later run can retry. Dropping on a 404 would orphan a
-		// live gist we simply can't see right now. Hook cleanups follow the same
-		// rule via their documented exit-code contract.
-		if err := deleteEntry(e, hookCmd); err != nil {
-			kept = append(kept, e)
-			continue
-		}
-		deleted = append(deleted, e)
 	}
 
 	// Only rewrite the manifest when the tracked set actually changed.
@@ -548,9 +619,53 @@ func clean(all bool, age time.Duration, hookCmd string) (int, int, error) {
 	return len(deleted), len(kept), nil
 }
 
-func deleteEntry(e entry, hookCmd string) error {
-	if e.kind() == kindHook {
-		return deleteHook(hookCmd, e.ID)
+// deleteEntries deletes the entries at the given indexes and reports, by
+// index, which deletes succeeded. Gist deletes run on up to gistDeleteWorkers
+// gh processes at once. Hook deletes stay one at a time, in manifest order,
+// since a user-supplied hook may keep local state that concurrent calls would
+// race on; they overlap only with the gist deletes.
+func deleteEntries(entries []entry, indexes []int, hookCmd string) []bool {
+	gone := make([]bool, len(entries))
+	var gists, hooks []int
+	for _, i := range indexes {
+		if entries[i].kind() == kindHook {
+			hooks = append(hooks, i)
+		} else {
+			gists = append(gists, i)
+		}
 	}
-	return deleteGist(e.ID)
+
+	var wg sync.WaitGroup
+	if len(gists) > 0 {
+		queue := make(chan int, len(gists))
+		for _, i := range gists {
+			queue <- i
+		}
+		close(queue)
+		// Once one delete fails in a way every other would share, the deletes
+		// not yet started are skipped; their entries stay tracked like any
+		// other failure.
+		var halted atomic.Bool
+		for range min(gistDeleteWorkers, len(gists)) {
+			wg.Go(func() {
+				for i := range queue {
+					if halted.Load() {
+						continue
+					}
+					err := deleteGist(entries[i].ID)
+					switch {
+					case err == nil:
+						gone[i] = true
+					case haltsGistDeletes(err):
+						halted.Store(true)
+					}
+				}
+			})
+		}
+	}
+	for _, i := range hooks {
+		gone[i] = deleteHook(hookCmd, entries[i].ID) == nil
+	}
+	wg.Wait()
+	return gone
 }

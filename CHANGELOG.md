@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Changed
+
+- `--labels` with the default GitHub gist backend publishes with one `gh api`
+  call instead of three gh processes (`gh auth status`, `gh gist create`, and a
+  lookup of the gist's raw URL), and no longer writes the labels to a temp
+  file. A missing or rejected `gh` login is reported by that call, still with
+  `run 'gh auth login'` guidance, and the note that labels go to an unlisted
+  gist now prints once the gist exists.
+- `labels --clean` and the `--labels-ttl` cleanup delete expired gists four at
+  a time instead of one by one, and stop early when a failure would repeat for
+  every remaining gist (no usable `gh` login, or a GitHub rate limit). Sources
+  that were not deleted stay tracked for the next run, and hook-published
+  sources are still cleaned one at a time.
+
 ### Removed
 
 - Remove `crantcli state-transfer`, deprecated in v0.22.4. Invoking it now
