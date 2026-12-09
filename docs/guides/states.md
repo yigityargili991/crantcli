@@ -43,8 +43,25 @@ crantcli add --clipboard-ids
 ```
 
 The IDs are deduplicated and appended to the target segmentation layer. Pass
-`--replace` to replace the layer’s existing segment list instead (the
-deprecated `state-transfer` command always replaced).
+`--replace` to replace the layer’s existing segment list instead.
+
+!!! warning "`state-transfer` was removed in v0.23.0"
+    `crantcli state-transfer` was deprecated in v0.22.4 and removed in v0.23.0,
+    so invoking it now fails with `unknown command "state-transfer" for "crantcli"`.
+    Use `crantcli add --clipboard-ids` instead:
+
+    ```bash
+    # before
+    crantcli state-transfer --state base.json --labels
+
+    # now (add --replace for the old replace-segments behavior)
+    crantcli add --clipboard-ids --replace --state base.json --labels
+    ```
+
+    Two differences from `state-transfer`: `add --clipboard-ids` appends to the
+    layer unless `--replace` is given, and when given a `--state` file or piped
+    JSON without `--output` it writes formatted JSON to standard output rather
+    than copying a URL to the clipboard.
 
 `--clipboard-ids` only changes where the IDs come from. The base state is
 resolved as usual: `--state`, then piped JSON, then the configured or built-in
@@ -105,9 +122,7 @@ if no destination could be written at all.
 `add --clipboard-ids` follows these output rules. The template (no `--state` and
 no piped JSON) or a URL passed to `--state` copies the resulting URL to the
 clipboard; a `--state` file or piped JSON writes JSON to standard output unless
-`--output` is given. The deprecated `state-transfer` command is the exception:
-without `--output` it always copies a URL to the clipboard, whatever the input
-source. Linux Wayland/X11 clipboard support is built into the binary; external
-clipboard tools are compatibility fallbacks only.
+`--output` is given. Linux Wayland/X11 clipboard support is built into the
+binary; external clipboard tools are compatibility fallbacks only.
 
 [Learn the full resolution order](../concepts/state-resolution.md)

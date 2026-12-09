@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.23.0 - 2026-12-09
+
+### Changed
+
+- `--labels` with the default GitHub gist backend publishes with one `gh api`
+  call instead of three gh processes (`gh auth status`, `gh gist create`, and a
+  lookup of the gist's raw URL), and no longer writes the labels to a temp
+  file. A missing or rejected `gh` login is reported by that call, still with
+  `run 'gh auth login'` guidance, and the note that labels go to an unlisted
+  gist now prints once the gist exists.
+- `labels --clean` and the `--labels-ttl` cleanup delete expired gists four at
+  a time instead of one by one, and stop early when a failure would repeat for
+  every remaining gist (no usable `gh` login, or a GitHub rate limit). Sources
+  that were not deleted stay tracked for the next run, and hook-published
+  sources are still cleaned one at a time.
+
+### Removed
+
+- Remove `crantcli state-transfer`, deprecated in v0.22.4. Invoking it now
+  fails with `unknown command "state-transfer" for "crantcli"`. Use
+  `crantcli add --clipboard-ids` instead (pass `--replace` to replace existing
+  layer segments rather than appending; with a `--state` file or piped JSON and
+  no `--output`, `add` writes JSON to stdout rather than copying a URL to the
+  clipboard).
+- Remove `crantcli lookup-column`, deprecated in v0.22.4. Invoking it now fails
+  with `unknown command "lookup-column" for "crantcli"`. Use
+  `crantcli root-info <root_id>` or `crantcli root-info --pos x,y,z` instead
+  (with `--json` for machine-readable output).
+
 ## v0.22.4 - 2026-11-23
 
 ### Added

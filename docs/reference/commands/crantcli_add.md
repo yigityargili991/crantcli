@@ -25,9 +25,9 @@ The clipboard holds IDs rather than a state, so the base state comes from
 --state, piped JSON, or the default template, never from the clipboard's
 contents. The classification filters, --intersect, --color-by, and
 --root-ids-only only make sense against a SeaTable query and cannot be combined
-with it; --labels looks up CRANT metadata for the copied IDs. Unlike the
-deprecated state-transfer, add appends these segments to the layer and only
-replaces its existing segment list when --replace is given.
+with it; --labels looks up CRANT metadata for the copied IDs. By default, add
+appends these segments to the layer and only replaces its existing segment list
+when --replace is given.
 
 ```
 crantcli add [flags]

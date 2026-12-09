@@ -33,9 +33,6 @@ every tracked source regardless of age. Hook-published sources are cleaned via
 the same --labels-hook command used to create them. --all, --older-than and
 --labels-hook apply only with --clean.
 
-The deprecated 'state-transfer --labels' path still creates these sources the
-same way until v0.25.0.
-
 Note: deleting a source removes its labels from any saved/shared state that still
 references it.`,
 	Args: cobra.NoArgs,
@@ -289,10 +286,11 @@ func attachSegmentPropertyLabels(errOut io.Writer, layers []map[string]interface
 // them.
 func prepareLabelPublishing(errOut io.Writer, ttl time.Duration, hookCmd string) ([]string, error) {
 	if hookCmd == "" {
+		// Finds gh only: the publish itself is gh's authentication check, so
+		// publishTrackedLabelSource prints the gist note once a gist exists.
 		if err := labelhost.EnsureGistAvailable(); err != nil {
 			return nil, err
 		}
-		fmt.Fprintln(errOut, "Note: --labels publishes the queried root IDs and their labels/tags to an unlisted GitHub gist; it is reachable by anyone who has the resulting state URL.")
 	} else {
 		fmt.Fprintf(errOut, "Publishing labels via hook: %s\n", hookCmd)
 	}
@@ -321,6 +319,9 @@ func publishTrackedLabelSource(errOut io.Writer, info []byte, hookCmd string) (l
 	pub, err := labelhost.Publish(hookCmd, info)
 	if err != nil {
 		return labelhost.Published{}, fmt.Errorf("publishing labels: %w", err)
+	}
+	if hookCmd == "" {
+		fmt.Fprintln(errOut, "Note: --labels publishes the queried root IDs and their labels/tags to an unlisted GitHub gist; it is reachable by anyone who has the resulting state URL.")
 	}
 	if err := labelhost.Record(pub); err != nil {
 		fmt.Fprintf(errOut, "Warning: could not record label source for cleanup: %v\n", err)
