@@ -300,9 +300,13 @@ func TestLoadStateUsesCustomDefault(t *testing.T) {
 
 func TestLoadStateIgnoresNullCustomDefault(t *testing.T) {
 	previousCachePath := testCachePath
+	previousWarnings := stateWarningWriter
+	var warnings bytes.Buffer
+	stateWarningWriter = &warnings
 	testCachePath = t.TempDir()
 	t.Cleanup(func() {
 		testCachePath = previousCachePath
+		stateWarningWriter = previousWarnings
 	})
 	replaceStdin(t, "")
 
@@ -320,6 +324,50 @@ func TestLoadStateIgnoresNullCustomDefault(t *testing.T) {
 	}
 	if _, ok := result.State["layers"]; !ok {
 		t.Fatal("LoadState did not fall back to the built-in scene")
+	}
+	if !strings.Contains(warnings.String(), "invalid custom default state") {
+		t.Fatalf("missing warning about ignored custom state: %q", warnings.String())
+	}
+}
+
+func TestLoadStatePreservesNumericIDsThroughEdit(t *testing.T) {
+	const id = "576460752669867599"
+	replaceStdin(t, `{"layers":[{"type":"segmentation","segments":[`+id+`]}],"annotation":`+id+`}`)
+	result, err := LoadState("", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer, _, err := FindSegmentationLayer(result.State, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	AddSegments(layer, []string{id, "42"}, false)
+	url, err := EncodeURL(result.State, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(url, `"segments":["`+id+`","42"]`) || !strings.Contains(url, `"annotation":`+id) {
+		t.Fatalf("numeric ID was changed or duplicated: %s", url)
+	}
+}
+
+func TestLoadStateRejectsTrailingData(t *testing.T) {
+	replaceStdin(t, `{"layers":[]} {"layers":[]}`)
+	if _, err := LoadState("", true); err == nil || !strings.Contains(err.Error(), "parsing stdin") {
+		t.Fatalf("LoadState error = %v, want multiple JSON documents rejected", err)
+	}
+}
+
+func TestLoadStateRejectsOversizedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "large.json")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, maxStateBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadState(path, false); err == nil || !strings.Contains(err.Error(), "state exceeds") {
+		t.Fatalf("LoadState error = %v, want size limit error before JSON parsing", err)
 	}
 }
 

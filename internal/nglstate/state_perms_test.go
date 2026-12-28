@@ -4,11 +4,14 @@
 package nglstate
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestWriteToFilePerm0600(t *testing.T) {
@@ -95,6 +98,27 @@ func TestWriteStateFilesRestrictExistingPermissions(t *testing.T) {
 			t.Fatalf("default state permissions = 0o%o, want 0600", perm)
 		}
 	})
+}
+
+func TestReplaceStateFilePreservesOriginalOnInterruptedWrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "scene.json")
+	const original = `{"layers":[]}`
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	partial := io.MultiReader(strings.NewReader(`{"layers":`), iotest.ErrReader(io.ErrUnexpectedEOF))
+	if err := replaceStateFile(path, partial); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("replaceStateFile error = %v, want interrupted write", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != original {
+		t.Fatalf("original scene after failed replacement = %q, %v", data, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("unexpected files after failed replacement: %v, %v", entries, err)
+	}
 }
 
 func TestWriteToFileWritesThroughSymlink(t *testing.T) {

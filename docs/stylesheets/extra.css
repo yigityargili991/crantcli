@@ -122,9 +122,16 @@ body {
   letter-spacing: 0.025em;
 }
 
+/* Leave room for the copy button and distinguish wrapped text from new lines. */
 .md-typeset pre > code {
   border: 1px solid var(--crant-rule);
   border-radius: 2px;
+  hyphens: none;
+  overflow-wrap: anywhere;
+  padding-right: 2.5em;
+  text-indent: 2em hanging each-line;
+  white-space: pre-wrap;
+  word-break: keep-all;
 }
 
 .md-typeset .admonition,
@@ -190,6 +197,11 @@ body {
 }
 
 @media screen and (max-width: 44.9844em) {
+  /* Cobra's alignment spaces take up most of a narrow screen. */
+  .md-typeset #options + .highlight pre > code {
+    white-space: pre-line;
+  }
+
   .manual-cover {
     margin-top: 0;
   }

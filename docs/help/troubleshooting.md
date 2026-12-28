@@ -121,7 +121,8 @@ Run `crantcli setup` again and enter the optional CAVE token, or set:
 export CAVE_TOKEN="..."
 ```
 
-`check-cave` and `root-info` also query SeaTable, so they require both services.
+`check-cave` and `root-info <root_id>` also query SeaTable, so they require
+both services. `root-info --pos x,y,z` needs only SeaTable.
 
 ## Clipboard or browser delivery fails on Linux
 

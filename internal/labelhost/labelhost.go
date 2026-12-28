@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -240,7 +241,13 @@ func haltsGistDeletes(err error) bool {
 
 func cleanupCreatedGist(id string, cause error) error {
 	if err := deleteGist(id); err != nil {
-		return fmt.Errorf("%w; additionally failed to delete created gist %s: %v", cause, id, err)
+		cause = fmt.Errorf("%w; additionally failed to delete created gist %s: %v", cause, id, err)
+		// A failed publish never reaches the caller's Record step. The id
+		// alone is enough for a later cleanup to retry this deletion.
+		if err := Record(Published{ID: id, Kind: kindGist}); err != nil {
+			return fmt.Errorf("%w; could not record it for cleanup: %v", cause, err)
+		}
+		return fmt.Errorf("%w; recorded it for cleanup", cause)
 	}
 	return cause
 }
@@ -443,14 +450,18 @@ func readRetired() ([]retiredEntry, error) {
 // last. A URL retired again moves to the end, and the ledger keeps at most
 // maxRetired URLs.
 func retire(deleted []entry) error {
+	// Keep the last occurrence even when a hook reused a URL within this
+	// batch, so truncation never discards it ahead of older URLs.
 	added := make(map[string]bool, len(deleted))
 	var urls []string
-	for _, e := range deleted {
-		if e.URL != "" && !added[e.URL] {
-			added[e.URL] = true
-			urls = append(urls, e.URL)
+	for i := len(deleted) - 1; i >= 0 && len(urls) < maxRetired; i-- {
+		url := deleted[i].URL
+		if url != "" && !added[url] {
+			added[url] = true
+			urls = append(urls, url)
 		}
 	}
+	slices.Reverse(urls)
 	if len(urls) == 0 {
 		return nil
 	}
@@ -488,7 +499,7 @@ func readList(path, name string, list interface{}) error {
 		}
 		return err
 	}
-	if len(strings.TrimSpace(string(data))) == 0 {
+	if len(bytes.TrimSpace(data)) == 0 {
 		return nil
 	}
 	if err := json.Unmarshal(data, list); err != nil {
@@ -509,14 +520,33 @@ func writeList(path string, list interface{}) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(data, '\n'), 0o600)
+	// Do not truncate the previous manifest or ledger if the write fails.
+	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	if _, err := temp.Write(append(data, '\n')); err != nil {
+		temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temp.Name(), path)
 }
 
-// Record appends a published source to the manifest for later cleanup.
+// Record tracks a published source for later cleanup. Republishing the same
+// hook source refreshes its lifetime instead of adding another delete.
 func Record(p Published) error {
 	entries, err := readManifest()
 	if err != nil {
 		return err
+	}
+	if p.Kind == kindHook {
+		entries = slices.DeleteFunc(entries, func(e entry) bool {
+			return e.Kind == kindHook && e.ID == p.ID && e.URL == p.URL
+		})
 	}
 	entries = append(entries, entry{ID: p.ID, URL: p.URL, Kind: p.Kind, CreatedAt: nowFunc()})
 	return writeManifest(entries)
@@ -577,12 +607,6 @@ func clean(all bool, age time.Duration, hookCmd string) (int, int, error) {
 	}
 
 	cutoff := nowFunc().Add(-age)
-	var expired []int
-	for i, e := range entries {
-		if all || !e.CreatedAt.After(cutoff) {
-			expired = append(expired, i)
-		}
-	}
 	// Only a successful delete proves the resource is gone. Every failure -- a
 	// transient network error, or an ambiguous HTTP 404 (which GitHub also
 	// returns for a still-existing secret gist when the current token can't
@@ -590,7 +614,7 @@ func clean(all bool, age time.Duration, hookCmd string) (int, int, error) {
 	// the entry so a later run can retry. Dropping on a 404 would orphan a live
 	// gist we simply can't see right now. Hook cleanups follow the same rule via
 	// their documented exit-code contract.
-	gone := deleteEntries(entries, expired, hookCmd)
+	gone := deleteEntries(entries, all, cutoff, hookCmd)
 
 	// Split in manifest order, whatever order the deletes finished in, so the
 	// manifest and the retired ledger stay deterministic.
@@ -619,16 +643,25 @@ func clean(all bool, age time.Duration, hookCmd string) (int, int, error) {
 	return len(deleted), len(kept), nil
 }
 
-// deleteEntries deletes the entries at the given indexes and reports, by
+// deleteEntries deletes the expired entries and reports, by
 // index, which deletes succeeded. Gist deletes run on up to gistDeleteWorkers
 // gh processes at once. Hook deletes stay one at a time, in manifest order,
 // since a user-supplied hook may keep local state that concurrent calls would
 // race on; they overlap only with the gist deletes.
-func deleteEntries(entries []entry, indexes []int, hookCmd string) []bool {
+func deleteEntries(entries []entry, all bool, cutoff time.Time, hookCmd string) []bool {
 	gone := make([]bool, len(entries))
 	var gists, hooks []int
-	for _, i := range indexes {
-		if entries[i].kind() == kindHook {
+	// clean receives only the handle, not the URL. A fresh publication
+	// protects that handle even if an older record uses a different URL.
+	hookGone := make(map[string]bool)
+	for i, e := range entries {
+		if !all && e.CreatedAt.After(cutoff) {
+			if e.kind() == kindHook {
+				hookGone[e.ID] = false
+			}
+			continue
+		}
+		if e.kind() == kindHook {
 			hooks = append(hooks, i)
 		} else {
 			gists = append(gists, i)
@@ -636,6 +669,7 @@ func deleteEntries(entries []entry, indexes []int, hookCmd string) []bool {
 	}
 
 	var wg sync.WaitGroup
+	var gistErr, hookErr error
 	if len(gists) > 0 {
 		queue := make(chan int, len(gists))
 		for _, i := range gists {
@@ -646,6 +680,7 @@ func deleteEntries(entries []entry, indexes []int, hookCmd string) []bool {
 		// not yet started are skipped; their entries stay tracked like any
 		// other failure.
 		var halted atomic.Bool
+		var firstFailure sync.Once
 		for range min(gistDeleteWorkers, len(gists)) {
 			wg.Go(func() {
 				for i := range queue {
@@ -653,19 +688,39 @@ func deleteEntries(entries []entry, indexes []int, hookCmd string) []bool {
 						continue
 					}
 					err := deleteGist(entries[i].ID)
-					switch {
-					case err == nil:
+					if err == nil {
 						gone[i] = true
-					case haltsGistDeletes(err):
+						continue
+					}
+					if haltsGistDeletes(err) {
 						halted.Store(true)
 					}
+					firstFailure.Do(func() { gistErr = err })
 				}
 			})
 		}
 	}
 	for _, i := range hooks {
-		gone[i] = deleteHook(hookCmd, entries[i].ID) == nil
+		id := entries[i].ID
+		if deleted, known := hookGone[id]; known {
+			gone[i] = deleted
+			continue
+		}
+		err := deleteHook(hookCmd, id)
+		if err != nil && hookErr == nil {
+			hookErr = err
+		}
+		gone[i] = err == nil
+		hookGone[id] = gone[i]
 	}
 	wg.Wait()
+	// Report at most one failure per backend, including when every delete
+	// failed and the manifest stays untouched.
+	if gistErr != nil {
+		fmt.Fprintf(warnOut, "Warning: undeleted label gists remain tracked for retry: %v\n", gistErr)
+	}
+	if hookErr != nil {
+		fmt.Fprintf(warnOut, "Warning: undeleted hook label sources remain tracked for retry: %v\n", hookErr)
+	}
 	return gone
 }

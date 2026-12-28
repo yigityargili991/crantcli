@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `doctor` no longer migrates credentials, removes old token files, or
+  changes permissions, including with `--online`.
+- Preserve large numeric IDs exactly when editing scenes. Limit state files
+  to 64 MiB like piped JSON, and protect existing regular files from
+  incomplete writes.
+- Reject negative label cleanup ages, protect republished hook sources, and
+  warn about failed deletions while keeping them tracked for retry.
+- `ask` no longer treats interrupted prompts as approval, reports empty files
+  and directories as invalid models, and leaves newer models, other downloads,
+  and unrelated files alone when installing an update.
+
 ## v0.23.0 - 2026-12-09
 
 ### Changed

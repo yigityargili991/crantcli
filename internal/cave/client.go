@@ -53,10 +53,11 @@ func NewTestClient(baseURL string, httpClient *http.Client) *Client {
 
 // NewClient creates a CAVE client using the stored or env-var CAVE token.
 func NewClient() (*Client, error) {
-	return newClientWithToken(config.GetCAVEToken())
+	return NewClientWithToken(config.GetCAVEToken())
 }
 
-func newClientWithToken(token string) (*Client, error) {
+// NewClientWithToken validates an already resolved token without reading the credential store.
+func NewClientWithToken(token string) (*Client, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return nil, fmt.Errorf("no CAVE token configured; run 'crantcli setup' or set CAVE_TOKEN")

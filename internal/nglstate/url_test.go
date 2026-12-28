@@ -212,7 +212,7 @@ func TestDecodeURLMalformedState(t *testing.T) {
 	tests := []struct {
 		fragment, want string
 	}{
-		{`{"layers":[`, "decoding state JSON from URL fragment: unexpected end of JSON input"},
+		{`{"layers":[`, "decoding state JSON from URL fragment: unexpected EOF"},
 		{"%7B%22layers%22%3A%5B", "decoding state JSON from URL fragment: invalid character '%' looking for beginning of value"},
 		{"middleauth%2Bhttps%3A%2Fglobal.daf-apis.com", "decoding state JSON from URL fragment: invalid character 'm' looking for beginning of value"},
 	}
@@ -331,7 +331,7 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 		"layers": []interface{}{
 			map[string]interface{}{"type": "segmentation", "source": "https://example.org/a%2Fb?q=a+b"},
 		},
-		"position": []interface{}{float64(1), float64(2), float64(3)},
+		"position": []interface{}{json.Number("1"), json.Number("2"), json.Number("3")},
 	}
 
 	url, err := EncodeURL(original, "")

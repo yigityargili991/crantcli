@@ -10,6 +10,16 @@ Input is hidden while you type. Both CAVE tokens are optional during setup, so y
 
 Setup then offers to download raider, the small model we fine-tuned for the experimental [`crantcli ask`](../guides/ask.md) command (about 145 MB). Press Enter to download it, or answer `n` and run `crantcli ask --download` later.
 
+## Check your configuration
+
+Run `crantcli doctor` to see which token sources are available, without
+printing token values or changing your configuration. Add `--online` to test
+the SeaTable and CAVE connections using those same credentials.
+
+Unlike a normal query, `doctor` does not migrate legacy credentials or repair
+file permissions. On macOS and Windows, a token that exists only in a legacy
+file is not available to `doctor` until it has been migrated.
+
 ## Which token does each workflow need?
 
 | Workflow | SeaTable | CAVE | Global CAVE |

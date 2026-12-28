@@ -6,6 +6,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,6 +36,43 @@ func TestRunChangeDefStateStoresJSONArgument(t *testing.T) {
 	}
 	if got := state["zoom"]; got != float64(4) {
 		t.Fatalf("zoom = %#v, want 4", got)
+	}
+}
+
+func TestRunChangeDefStateShowsExactNumericIDs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	const id = "576460752669867599"
+	if _, _, err := runChangeDefStateForTest(t, `{"segments":[`+id+`]}`); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := runChangeDefStateForTest(t, "--show")
+	if err != nil || !strings.Contains(out, id) {
+		t.Fatalf("stored numeric ID changed: %q, %v", out, err)
+	}
+}
+
+func TestRunChangeDefStateShowReportsWriteFailure(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	resetChangeDefStateFlags(t)
+	if err := nglstate.WriteDefaultState([]byte(`{"layers":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	out, err := os.CreateTemp(t.TempDir(), "closed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
+	changeDefStateCmd.SetOut(out)
+	t.Cleanup(func() { changeDefStateCmd.SetOut(nil) })
+	changeDefStateShow = true
+	if err := runChangeDefState(changeDefStateCmd, nil); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("--show error = %v, want closed writer error", err)
 	}
 }
 

@@ -35,14 +35,14 @@ const doctorSmokeSupervoxelID uint64 = 73466068970462772
 // clients, cache path, model file) is replaceable, so the report can be
 // exercised without network access or user configuration.
 var (
-	doctorLookupSeaTableToken   = config.LookupAPIToken
-	doctorLookupCAVEToken       = config.LookupCAVEToken
-	doctorLookupCAVEGlobalToken = config.LookupCAVEGlobalToken
+	doctorLookupSeaTableToken   = config.InspectAPIToken
+	doctorLookupCAVEToken       = config.InspectCAVEToken
+	doctorLookupCAVEGlobalToken = config.InspectCAVEGlobalToken
 	doctorReadDefaultState      = nglstate.ReadDefaultState
-	doctorNewSeaTableClient     = seatable.NewClient
-	doctorNewCAVEClient         = func() (doctorCAVEClient, error) { return cave.NewClient() }
+	doctorExchangeToken         = seatable.ExchangeToken
+	doctorNewCAVEClient         = func(token string) (doctorCAVEClient, error) { return cave.NewClientWithToken(token) }
 	doctorCacheDir              = askCacheDir
-	doctorStat                  = os.Stat
+	doctorCheckModel            = checkAskModel
 	doctorCurrentModel          = func() ask.Model { return ask.CurrentModel }
 )
 
@@ -131,14 +131,16 @@ func init() {
 // required check failed.
 func runDoctor(out io.Writer, online bool) error {
 	var report doctorReport
-	report.add(doctorSeaTableCheck())
-	report.add(doctorCAVETokenCheck())
+	seaToken, seaSource := doctorLookupSeaTableToken()
+	caveToken, caveSource := doctorLookupCAVEToken()
+	report.add(doctorSeaTableCheck(seaToken, seaSource))
+	report.add(doctorCAVETokenCheck(caveToken, caveSource))
 	report.add(doctorGlobalCAVETokenCheck())
 	report.add(doctorDefaultStateCheck())
 	report.add(doctorAskModelCheck())
 	if online {
-		report.add(doctorSeaTableOnlineCheck())
-		report.add(doctorCAVEOnlineCheck())
+		report.add(doctorSeaTableOnlineCheck(seaToken))
+		report.add(doctorCAVEOnlineCheck(caveToken))
 	} else {
 		report.add(doctorStatusInfo, "online checks", "skipped; pass --online to test SeaTable and CAVE connectivity")
 	}
@@ -152,8 +154,7 @@ func runDoctor(out io.Writer, online bool) error {
 	return nil
 }
 
-func doctorSeaTableCheck() (status, subject, detail string) {
-	token, source := doctorLookupSeaTableToken()
+func doctorSeaTableCheck(token, source string) (status, subject, detail string) {
 	if token == "" {
 		return doctorStatusError, "SeaTable token",
 			"not configured; run 'crantcli setup' or set CRANTTABLE_TOKEN / CRANTTABLE_TOKEN_FILE"
@@ -161,8 +162,7 @@ func doctorSeaTableCheck() (status, subject, detail string) {
 	return doctorStatusOK, "SeaTable token", "configured (source: " + source + ")"
 }
 
-func doctorCAVETokenCheck() (status, subject, detail string) {
-	token, source := doctorLookupCAVEToken()
+func doctorCAVETokenCheck(token, source string) (status, subject, detail string) {
 	if token == "" {
 		return doctorStatusWarn, "CAVE token",
 			"not configured; CAVE commands need it (run 'crantcli setup' or set CAVE_TOKEN)"
@@ -205,7 +205,7 @@ func doctorAskModelCheck() (status, subject, detail string) {
 	const name = "ask model"
 
 	if custom := os.Getenv("CRANTCLI_ASK_MODEL"); custom != "" {
-		if _, err := doctorStat(custom); err != nil {
+		if err := doctorCheckModel(custom); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				return doctorStatusWarn, name, "CRANTCLI_ASK_MODEL points to a missing file: " + custom
 			}
@@ -220,7 +220,7 @@ func doctorAskModelCheck() (status, subject, detail string) {
 	}
 	model := doctorCurrentModel()
 	modelPath := ask.ModelPath(askModelDir(cacheDir), model)
-	if _, err := doctorStat(modelPath); err != nil {
+	if err := doctorCheckModel(modelPath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return doctorStatusInfo, name,
 				"not installed; optional, run 'crantcli ask --download' to install it"
@@ -230,30 +230,30 @@ func doctorAskModelCheck() (status, subject, detail string) {
 	return doctorStatusOK, name, "installed"
 }
 
-func doctorSeaTableOnlineCheck() (status, subject, detail string) {
+func doctorSeaTableOnlineCheck(token string) (status, subject, detail string) {
 	const name = "SeaTable connection"
 
 	// The local SeaTable token check already reports a missing token as an
 	// error, so the online check reports the skip instead of a second error
 	// and creates no client without a token.
-	if token, _ := doctorLookupSeaTableToken(); token == "" {
+	if token == "" {
 		return doctorStatusInfo, name, "skipped; no SeaTable token configured"
 	}
-	if _, err := doctorNewSeaTableClient(); err != nil {
+	if _, err := doctorExchangeToken(token); err != nil {
 		return doctorStatusError, name, "token exchange failed: " + err.Error()
 	}
 	return doctorStatusOK, name, "token exchange succeeded"
 }
 
-func doctorCAVEOnlineCheck() (status, subject, detail string) {
+func doctorCAVEOnlineCheck(token string) (status, subject, detail string) {
 	const name = "CAVE connection"
 
 	// The CAVE token is optional, so --online must not fail without it; the
 	// local CAVE token check already warns about the missing token.
-	if token, _ := doctorLookupCAVEToken(); token == "" {
+	if token == "" {
 		return doctorStatusInfo, name, "skipped; no CAVE token configured"
 	}
-	client, err := doctorNewCAVEClient()
+	client, err := doctorNewCAVEClient(token)
 	if err != nil {
 		return doctorStatusError, name, "could not create the CAVE client: " + err.Error()
 	}

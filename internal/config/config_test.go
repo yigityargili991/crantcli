@@ -101,6 +101,57 @@ func TestCredentialFileFallbackPolicy(t *testing.T) {
 	}
 }
 
+func TestInspectTokensDoesNotMigrate(t *testing.T) {
+	_, backend := setupTestHome(t)
+	for _, tt := range []struct {
+		inspect func() (string, string)
+		path    string
+		env     string
+	}{
+		{InspectAPIToken, credentialFilePath(), "CRANTTABLE_TOKEN"},
+		{InspectCAVEToken, caveCredentialFilePath(), "CAVE_TOKEN"},
+		{InspectCAVEGlobalToken, caveGlobalCredentialFilePath(), "CAVE_GLOBAL_TOKEN"},
+	} {
+		t.Setenv(tt.env, "env-token")
+		writeEncodedToken(t, tt.path, "file-token")
+		credentialFileFallbackAllowed = false
+		if token, source := tt.inspect(); token != "env-token" || source != tt.env {
+			t.Errorf("%s: used an unmigrated file without file fallback", tt.env)
+		}
+		credentialFileFallbackAllowed = true
+		if token, source := tt.inspect(); token != "file-token" || source != storedCredentialSource {
+			t.Errorf("%s: did not use the private fallback", tt.env)
+		}
+		if _, err := os.Stat(tt.path); err != nil {
+			t.Errorf("credential removed by inspection: %v", err)
+		}
+	}
+	if len(backend.values) != 0 {
+		t.Fatal("inspection changed the keyring")
+	}
+}
+
+func TestInspectDoesNotRepairPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permissions")
+	}
+	setupTestHome(t)
+	credentialFileFallbackAllowed = true
+	t.Setenv("CRANTTABLE_TOKEN", "")
+	t.Setenv("CRANTTABLE_TOKEN_FILE", "")
+	path := credentialFilePath()
+	writeEncodedToken(t, path, "private")
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if token, _ := InspectAPIToken(); token != "" {
+		t.Error("inspection used a non-private file")
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o644 {
+		t.Errorf("inspection changed the credential file: %v, %v", info, err)
+	}
+}
+
 func TestReadStoredToken(t *testing.T) {
 	t.Run("reads new config path", func(t *testing.T) {
 		home, backend := setupTestHome(t)
@@ -296,7 +347,7 @@ func TestReadStoredToken_LinuxFallbackReadsLegacyFileAfterKeyring(t *testing.T) 
 				t.Fatalf("legacy credential file exists = %v, want %v", err == nil, tt.wantLegacy)
 			}
 			if tt.wantFallback {
-				if got, err := readEncodedTokenAtPath(fallbackPath); err != nil || got != tt.wantToken {
+				if got, err := readEncodedTokenAtPath(fallbackPath, inspectOnly); err != nil || got != tt.wantToken {
 					t.Fatalf("fallback file token = %q (error %v), want %q", got, err, tt.wantToken)
 				}
 			} else if _, err := os.Stat(fallbackPath); !errors.Is(err, os.ErrNotExist) {

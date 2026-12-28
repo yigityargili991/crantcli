@@ -4,12 +4,13 @@
 package nglstate
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"strings"
+	"path/filepath"
 
 	"crantcli/internal/clipboard"
 )
@@ -84,7 +85,7 @@ func loadState(stateArg string, generate, useDefault bool) (*LoadResult, error) 
 	if stateArg != "" {
 		// Prefer existing files, even if the filename contains URL-like substrings
 		// such as "neuroglancer".
-		data, readErr := os.ReadFile(stateArg)
+		data, readErr := ReadStateFile(stateArg)
 		if readErr == nil {
 			state, err := parseJSON(data)
 			if err != nil {
@@ -110,15 +111,11 @@ func loadState(stateArg string, generate, useDefault bool) (*LoadResult, error) 
 
 	// Try stdin if it's not a terminal
 	if !isTerminal(os.Stdin) {
-		// Bound the read so a hostile or broken pipe cannot exhaust memory.
-		data, err := io.ReadAll(io.LimitReader(os.Stdin, maxStateBytes+1))
+		data, err := readStateBytes(os.Stdin)
 		if err != nil {
 			return nil, fmt.Errorf("reading stdin: %w", err)
 		}
-		if len(data) > maxStateBytes {
-			return nil, fmt.Errorf("stdin state exceeds %d bytes", maxStateBytes)
-		}
-		if len(strings.TrimSpace(string(data))) > 0 {
+		if len(bytes.TrimSpace(data)) > 0 {
 			state, err := parseJSON(data)
 			if err != nil {
 				return nil, fmt.Errorf("parsing stdin: %w", err)
@@ -169,12 +166,16 @@ func loadState(stateArg string, generate, useDefault bool) (*LoadResult, error) 
 		return nil, errNoInputState
 	}
 
-	// Check for user-configured default state
-	if data, err := ReadDefaultState(); err == nil && len(data) > 0 {
+	// A broken custom default still falls back, but tell the user which
+	// scene they are about to edit.
+	if data, err := ReadDefaultState(); err != nil {
+		fmt.Fprintf(stateWarningWriter, "Warning: cannot read custom default state; using the built-in template: %v\n", err)
+	} else if data != nil {
 		state, err := parseJSON(data)
 		if err == nil {
 			return &LoadResult{State: state, Source: SourceTemplate}, nil
 		}
+		fmt.Fprintf(stateWarningWriter, "Warning: invalid custom default state; using the built-in template: %v\n", err)
 	}
 
 	// Fallback: generate from embedded template
@@ -192,10 +193,43 @@ func WriteState(result *LoadResult, outputFile string) error {
 	return DeliverState(result, DeliveryOptions{OutputFile: outputFile})
 }
 
-func parseJSON(data []byte) (map[string]interface{}, error) {
-	var state map[string]interface{}
-	if err := json.Unmarshal(data, &state); err != nil {
+// ReadStateFile reads a scene without allowing a large file or unbounded
+// stream to exhaust memory.
+func ReadStateFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
 		return nil, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Size() > maxStateBytes {
+		return nil, fmt.Errorf("state exceeds %d bytes", maxStateBytes)
+	}
+	// The size may change after Stat, or be unknown for a pipe or device.
+	return readStateBytes(f)
+}
+
+func readStateBytes(r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxStateBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxStateBytes {
+		return nil, fmt.Errorf("state exceeds %d bytes", maxStateBytes)
+	}
+	return data, nil
+}
+
+func parseJSON(data []byte) (map[string]interface{}, error) {
+	// Numeric root IDs can exceed float64's exact integer range. Keep their
+	// decimal spelling for segment matching and for untouched scene fields.
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var state map[string]interface{}
+	if err := dec.Decode(&state); err != nil {
+		return nil, err
+	}
+	if len(bytes.Trim(data[dec.InputOffset():], " \t\r\n")) != 0 {
+		return nil, errors.New("unexpected data after state JSON")
 	}
 	// "null" unmarshals into a nil map without an error.
 	if state == nil {
@@ -217,38 +251,67 @@ func writeToFile(state map[string]interface{}, path string) error {
 	return nil
 }
 
-// writeFile0600 writes data to path, creating it with mode 0600. OpenFile's
-// mode applies only to new files, so an existing regular file that others can
-// access is restricted before it is truncated. Devices, pipes, and symbolic
-// links are written through, as os.WriteFile would.
+// writeFile0600 stages regular files beside their destination so a failed
+// write never truncates the input scene or the previous custom default.
 func writeFile0600(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o600)
-	if err != nil {
+	// Pretty-printing can make a valid input too large to read back.
+	if len(data) > maxStateBytes {
+		return fmt.Errorf("formatted state exceeds %d bytes", maxStateBytes)
+	}
+	entry, err := os.Lstat(path)
+	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	info, err := f.Stat()
-	if err != nil {
-		f.Close()
-		return err
-	}
-	if info.Mode().IsRegular() {
-		if info.Mode().Perm()&0o077 != 0 {
-			// FAT mounts and files owned by another user cannot change mode;
-			// warn rather than refuse a write os.WriteFile would have made.
-			if err := f.Chmod(0o600); err != nil {
-				fmt.Fprintf(stateWarningWriter, "Warning: state file is accessible by other users and could not be restricted: %v\n", err)
-			}
+	if entry != nil {
+		// Check writability even when directory permissions alone would
+		// allow a rename. O_CREATE also follows a dangling symlink.
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o600)
+		if err != nil {
+			return err
 		}
-		if err := f.Truncate(0); err != nil {
+		target, err := f.Stat()
+		if err != nil {
 			f.Close()
 			return err
 		}
+		if !target.Mode().IsRegular() {
+			// Devices and pipes must be written in place.
+			_, err := f.Write(data)
+			return errors.Join(err, f.Close())
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+		if entry.Mode()&os.ModeSymlink != 0 {
+			path, err = filepath.EvalSymlinks(path)
+			if err != nil {
+				return err
+			}
+		}
 	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
+	return replaceStateFile(path, bytes.NewReader(data))
+}
+
+func replaceStateFile(path string, data io.Reader) error {
+	// CreateTemp uses 0600, including when replacing a less private file.
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".crantcli-state-*")
+	if err != nil {
 		return err
 	}
-	return f.Close()
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := io.Copy(tmp, data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
 }
 
 func writeStateJSON(w io.Writer, state map[string]interface{}) error {
@@ -256,7 +319,7 @@ func writeStateJSON(w io.Writer, state map[string]interface{}) error {
 	if err != nil {
 		return fmt.Errorf("marshaling state: %w", err)
 	}
-	_, err = fmt.Fprintln(w, string(data))
+	_, err = w.Write(append(data, '\n'))
 	return err
 }
 

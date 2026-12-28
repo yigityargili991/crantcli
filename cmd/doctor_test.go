@@ -69,20 +69,20 @@ func (s *doctorTestState) install(t *testing.T) {
 	previousCAVE := doctorLookupCAVEToken
 	previousGlobal := doctorLookupCAVEGlobalToken
 	previousDefaultState := doctorReadDefaultState
-	previousNewSeaTable := doctorNewSeaTableClient
+	previousNewSeaTable := doctorExchangeToken
 	previousNewCAVE := doctorNewCAVEClient
 	previousCacheDir := doctorCacheDir
-	previousStat := doctorStat
+	previousCheckModel := doctorCheckModel
 	previousModel := doctorCurrentModel
 	t.Cleanup(func() {
 		doctorLookupSeaTableToken = previousSeaTable
 		doctorLookupCAVEToken = previousCAVE
 		doctorLookupCAVEGlobalToken = previousGlobal
 		doctorReadDefaultState = previousDefaultState
-		doctorNewSeaTableClient = previousNewSeaTable
+		doctorExchangeToken = previousNewSeaTable
 		doctorNewCAVEClient = previousNewCAVE
 		doctorCacheDir = previousCacheDir
-		doctorStat = previousStat
+		doctorCheckModel = previousCheckModel
 		doctorCurrentModel = previousModel
 	})
 
@@ -90,22 +90,25 @@ func (s *doctorTestState) install(t *testing.T) {
 	doctorLookupCAVEToken = func() (string, string) { return s.caveToken, s.caveSource }
 	doctorLookupCAVEGlobalToken = func() (string, string) { return s.globalToken, s.globalSource }
 	doctorReadDefaultState = func() ([]byte, error) { return s.defaultState, s.defaultStateErr }
-	doctorNewSeaTableClient = func() (*seatable.Client, error) {
-		if s.seatableErr != nil {
-			return nil, s.seatableErr
+	doctorExchangeToken = func(token string) (*seatable.AuthResponse, error) {
+		if token != s.seaTableToken {
+			t.Fatal("online check used the wrong SeaTable credential")
 		}
-		return &seatable.Client{}, nil
+		return nil, s.seatableErr
 	}
-	doctorNewCAVEClient = func() (doctorCAVEClient, error) {
+	doctorNewCAVEClient = func(token string) (doctorCAVEClient, error) {
+		if token != s.caveToken {
+			t.Fatal("online check used the wrong CAVE credential")
+		}
 		if s.caveClientErr != nil {
 			return nil, s.caveClientErr
 		}
 		return s.caveClient, nil
 	}
 	doctorCacheDir = func() (string, error) { return s.cacheDir, s.cacheDirErr }
-	doctorStat = func(path string) (os.FileInfo, error) {
+	doctorCheckModel = func(path string) error {
 		s.statPath = path
-		return nil, s.statErr
+		return s.statErr
 	}
 	doctorCurrentModel = func() ask.Model { return s.model }
 }
@@ -295,7 +298,7 @@ func TestDoctorAskModelFromEnv(t *testing.T) {
 		state := newDoctorTestState(t)
 		state.cacheDirErr = errors.New("no cache directory")
 		state.install(t)
-		doctorStat = os.Stat
+		doctorCheckModel = checkAskModel
 
 		modelPath := filepath.Join(t.TempDir(), "custom-model.gguf")
 		if err := os.WriteFile(modelPath, []byte("gguf"), 0o600); err != nil {
@@ -319,7 +322,7 @@ func TestDoctorAskModelFromEnv(t *testing.T) {
 	t.Run("missing", func(t *testing.T) {
 		state := newDoctorTestState(t)
 		state.install(t)
-		doctorStat = os.Stat
+		doctorCheckModel = checkAskModel
 
 		modelPath := filepath.Join(t.TempDir(), "missing-model.gguf")
 		t.Setenv("CRANTCLI_ASK_MODEL", modelPath)
@@ -336,6 +339,21 @@ func TestDoctorAskModelFromEnv(t *testing.T) {
 			t.Errorf("missing custom model produced an error line:\n%s", report)
 		}
 	})
+}
+
+func TestDoctorModelDirectoryWarns(t *testing.T) {
+	state := newDoctorTestState(t)
+	state.install(t)
+	doctorCheckModel = checkAskModel
+	t.Setenv("CRANTCLI_ASK_MODEL", t.TempDir())
+
+	var out bytes.Buffer
+	if err := runDoctor(&out, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "warn  ask model:") || !strings.Contains(out.String(), "regular file") {
+		t.Errorf("expected a warning about the model directory:\n%s", out.String())
+	}
 }
 
 func TestAskModelDir(t *testing.T) {
@@ -415,7 +433,7 @@ func TestDoctorOnlineWithoutCAVETokenSkipsCheck(t *testing.T) {
 	state.caveToken = ""
 	state.caveSource = ""
 	state.install(t)
-	doctorNewCAVEClient = func() (doctorCAVEClient, error) {
+	doctorNewCAVEClient = func(string) (doctorCAVEClient, error) {
 		t.Error("CAVE client must not be created without a CAVE token")
 		return nil, errors.New("unexpected CAVE client")
 	}
@@ -443,9 +461,9 @@ func TestDoctorOnlineWithoutSeaTableTokenSkipsCheck(t *testing.T) {
 	state.seaTableToken = ""
 	state.seaTableSource = ""
 	state.install(t)
-	doctorNewSeaTableClient = func() (*seatable.Client, error) {
-		t.Error("SeaTable client must not be created without a SeaTable token")
-		return nil, errors.New("unexpected SeaTable client")
+	doctorExchangeToken = func(string) (*seatable.AuthResponse, error) {
+		t.Error("SeaTable exchange must not run without a SeaTable token")
+		return nil, errors.New("unexpected SeaTable token exchange")
 	}
 
 	var out bytes.Buffer

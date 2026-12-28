@@ -170,6 +170,18 @@ func init() {
 	rootCmd.AddCommand(askCmd)
 }
 
+// checkAskModel checks the path without loading a potentially large model.
+func checkAskModel(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		return fmt.Errorf("%s is not a non-empty regular file", path)
+	}
+	return nil
+}
+
 // askModelPath returns the model file to load. An explicit --model or
 // CRANTCLI_ASK_MODEL wins; otherwise the raider model in dir is used, and
 // installed after asking (or right away with --download) when missing. An
@@ -180,19 +192,21 @@ func askModelPath(cmd *cobra.Command, in *bufio.Reader, dir, flagPath string, do
 		path = os.Getenv("CRANTCLI_ASK_MODEL")
 	}
 	if path != "" {
-		if _, err := os.Stat(path); err != nil {
-			return "", fmt.Errorf("no model at %s", path)
+		if err := checkAskModel(path); err != nil {
+			return "", fmt.Errorf("no model at %s: %w", path, err)
 		}
 		return path, nil
 	}
 
 	m := ask.CurrentModel
 	path = ask.ModelPath(dir, m)
-	if _, err := os.Stat(path); err == nil {
+	if err := checkAskModel(path); err == nil {
 		if download {
 			fmt.Fprintf(cmd.ErrOrStderr(), "The raider model %s is already installed.\n", m.Version)
 		}
 		return path, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("checking the installed model: %w", err)
 	}
 	if !download {
 		if !askStdinIsTerminal() {
@@ -226,7 +240,10 @@ func offerAskModel(cmd *cobra.Command) error {
 	}
 	dir := askModelDir(cacheDir)
 	m := ask.CurrentModel
-	if _, err := os.Stat(ask.ModelPath(dir, m)); err == nil {
+	if err := checkAskModel(ask.ModelPath(dir, m)); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Could not check the installed model: %v\n", err)
+		}
 		return nil
 	}
 	fmt.Fprintln(cmd.ErrOrStderr(), "\n"+askModelIntro)
@@ -270,7 +287,10 @@ func megabytes(n int64) int64 { return (n + 500_000) / 1_000_000 }
 
 func askConfirm(cmd *cobra.Command, in *bufio.Reader, prompt string, defaultYes bool) bool {
 	fmt.Fprint(cmd.ErrOrStderr(), prompt)
-	answer, _ := in.ReadString('\n')
+	answer, err := in.ReadString('\n')
+	if err != nil {
+		return false
+	}
 	switch strings.ToLower(strings.TrimSpace(answer)) {
 	case "y", "yes":
 		return true
