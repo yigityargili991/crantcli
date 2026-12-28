@@ -31,7 +31,7 @@ func ReadDefaultState() ([]byte, error) {
 	if path == "" {
 		return nil, nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := ReadStateFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

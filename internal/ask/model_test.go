@@ -134,6 +134,36 @@ func TestInstallModel(t *testing.T) {
 	}
 }
 
+func TestInstallPreservesOtherDownloadsAndFiles(t *testing.T) {
+	dir := t.TempDir()
+	m := Model{Version: "v9", File: "raider-135m-v9-q8_0.gguf", Asset: "raider-135m-v9-q8_0.gguf.enc"}
+	plain := []byte("model")
+	key, err := ModelKey("base", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var enc bytes.Buffer
+	if err := EncryptModel(&enc, bytes.NewReader(plain), key); err != nil {
+		t.Fatal(err)
+	}
+	m.AssetSHA256, m.ModelSHA256 = hexSHA(enc.Bytes()), hexSHA(plain)
+	others := []string{m.File + ".part", m.Asset + ".part", "raider-notes", "raider-custom.gguf", "raider-135m-v10-q8_0.gguf"}
+	for _, name := range others {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	download := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(enc.Bytes())), nil }
+	if _, err := InstallModel(dir, m, "base", download, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range others {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != "keep" {
+			t.Errorf("install changed %q: %q, %v", name, got, err)
+		}
+	}
+}
+
 func TestModelKeyNeedsBase(t *testing.T) {
 	if _, err := ModelKey("", Model{Version: "v1"}); err == nil {
 		t.Error("expected an error for an empty base ID")
@@ -164,8 +194,12 @@ func TestInstallModelErrors(t *testing.T) {
 	}
 	bad := m
 	bad.ModelSHA256 = hexSHA([]byte("other model"))
-	if _, err := InstallModel(t.TempDir(), bad, base, serve, nil); err == nil {
+	cache := t.TempDir()
+	if _, err := InstallModel(cache, bad, base, serve, nil); err == nil {
 		t.Error("model with the wrong checksum was installed")
+	}
+	if entries, err := os.ReadDir(cache); err != nil || len(entries) != 0 {
+		t.Errorf("failed install left files behind: %v, %v", entries, err)
 	}
 	if _, err := InstallModel(t.TempDir(), m, "", serve, nil); err == nil {
 		t.Error("expected an error for an empty base ID")

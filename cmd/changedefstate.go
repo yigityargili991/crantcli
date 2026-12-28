@@ -4,10 +4,10 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"crantcli/internal/nglstate"
@@ -83,7 +83,7 @@ func runChangeDefState(cmd *cobra.Command, args []string) error {
 		if len(args) > 0 {
 			return fmt.Errorf("cannot combine --builtin with a JSON or file argument")
 		}
-		_, err := fmt.Fprint(out, string(nglstate.DefaultScene))
+		_, err := out.Write(nglstate.DefaultScene)
 		return err
 	}
 
@@ -95,8 +95,8 @@ func runChangeDefState(cmd *cobra.Command, args []string) error {
 		if err := nglstate.WriteDefaultState(nil); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "Reset to built-in default state")
-		return nil
+		_, err := fmt.Fprintln(out, "Reset to built-in default state")
+		return err
 	}
 
 	if changeDefStateShow {
@@ -105,11 +105,11 @@ func runChangeDefState(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		if len(data) == 0 {
-			fmt.Fprintln(out, "No custom default state set (using built-in template)")
+			_, err = fmt.Fprintln(out, "No custom default state set (using built-in template)")
 		} else {
-			fmt.Fprint(out, string(data))
+			_, err = out.Write(data)
 		}
-		return nil
+		return err
 	}
 
 	// changeDefStateArgs rejects a bare run; this guard only catches an explicit
@@ -119,37 +119,32 @@ func runChangeDefState(cmd *cobra.Command, args []string) error {
 		return errChangeDefStateInput
 	}
 
-	raw := strings.TrimSpace(args[0])
-
-	// If the argument is not JSON, treat it as a file path
-	if !strings.HasPrefix(raw, "{") {
-		data, err := os.ReadFile(raw)
+	arg := strings.TrimSpace(args[0])
+	var raw []byte
+	if strings.HasPrefix(arg, "{") {
+		raw = []byte(arg)
+	} else {
+		data, err := nglstate.ReadStateFile(arg)
 		if err != nil {
-			return fmt.Errorf("reading file %s: %w", raw, err)
+			return fmt.Errorf("reading file %s: %w", arg, err)
 		}
-		raw = strings.TrimSpace(string(data))
+		raw = bytes.TrimSpace(data)
 	}
 
-	// Validate it's valid JSON
-	var state map[string]interface{}
-	if err := json.Unmarshal([]byte(raw), &state); err != nil {
-		return fmt.Errorf("invalid JSON: %w", err)
-	}
-
-	if state == nil {
+	// Indent validates the entire document without converting numeric
+	// root IDs to float64 or changing their digits.
+	if len(raw) == 0 || raw[0] != '{' {
 		return fmt.Errorf("invalid JSON: expected a JSON object")
 	}
-
-	// Pretty-print for storage
-	pretty, err := json.MarshalIndent(state, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshaling state: %w", err)
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, raw, "", "  "); err != nil {
+		return fmt.Errorf("invalid JSON: %w", err)
 	}
-
-	if err := nglstate.WriteDefaultState(append(pretty, '\n')); err != nil {
+	pretty.WriteByte('\n')
+	if err := nglstate.WriteDefaultState(pretty.Bytes()); err != nil {
 		return err
 	}
 
-	fmt.Fprintln(out, "Default state updated")
-	return nil
+	_, err := fmt.Fprintln(out, "Default state updated")
+	return err
 }

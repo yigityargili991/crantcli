@@ -103,6 +103,9 @@ func runLabelsClean(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
+	if !all && olderThan < 0 {
+		return fmt.Errorf("--older-than must be non-negative")
+	}
 	hook, err := cmd.Flags().GetString("labels-hook")
 	if err != nil {
 		return err
@@ -285,6 +288,9 @@ func attachSegmentPropertyLabels(errOut io.Writer, layers []map[string]interface
 // an earlier cleanup deleted are returned too, since saved states still carry
 // them.
 func prepareLabelPublishing(errOut io.Writer, ttl time.Duration, hookCmd string) ([]string, error) {
+	if ttl < 0 {
+		return nil, fmt.Errorf("--labels-ttl must be non-negative")
+	}
 	if hookCmd == "" {
 		// Finds gh only: the publish itself is gh's authentication check, so
 		// publishTrackedLabelSource prints the gist note once a gist exists.

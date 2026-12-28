@@ -128,7 +128,14 @@ func ensurePrivateConfigDir(dir string) error {
 	return nil
 }
 
-func readEncodedTokenAtPath(path string) (string, error) {
+type credentialMode int
+
+const (
+	inspectOnly credentialMode = iota
+	migrate
+)
+
+func readEncodedTokenAtPath(path string, mode credentialMode) (string, error) {
 	if path == "" {
 		return "", fmt.Errorf("could not determine home directory")
 	}
@@ -144,16 +151,21 @@ func readEncodedTokenAtPath(path string) (string, error) {
 		return "", fmt.Errorf("credential path %s is not a regular file", path)
 	}
 
-	if err := ensurePrivateConfigDir(filepath.Dir(path)); err != nil {
-		return "", err
-	}
-	if runtime.GOOS != "windows" {
-		if info.Mode().Perm()&0o077 != 0 {
-			if err := os.Chmod(path, 0o600); err != nil {
-				return "", fmt.Errorf("credential file %s is accessible by other users and could not be secured: %w", path, err)
-			}
-			fmt.Fprintf(os.Stderr, "Warning: %s was accessible by other users (permissions %o); tightened to 0600\n", path, info.Mode().Perm())
+	if mode == inspectOnly {
+		dir, err := os.Lstat(filepath.Dir(path))
+		if err != nil {
+			return "", err
 		}
+		if !dir.IsDir() || (runtime.GOOS != "windows" && (dir.Mode()|info.Mode()).Perm()&0o077 != 0) {
+			return "", errors.New("credential file and directory must be private; run 'crantcli setup'")
+		}
+	} else if err := ensurePrivateConfigDir(filepath.Dir(path)); err != nil {
+		return "", err
+	} else if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(path, 0o600); err != nil {
+			return "", fmt.Errorf("credential file %s is accessible by other users and could not be secured: %w", path, err)
+		}
+		fmt.Fprintf(os.Stderr, "Warning: %s was accessible by other users (permissions %o); tightened to 0600\n", path, info.Mode().Perm())
 	}
 
 	data, err := os.ReadFile(path)
@@ -200,9 +212,9 @@ func removeCredentialFiles(paths []string) error {
 	return errors.Join(removeErrors...)
 }
 
-func readFileCredential(paths []string) (token, sourcePath string) {
+func readFileCredential(paths []string, mode credentialMode) (token, sourcePath string) {
 	for _, path := range paths {
-		token, err := readEncodedTokenAtPath(path)
+		token, err := readEncodedTokenAtPath(path, mode)
 		token = strings.TrimSpace(token)
 		if err == nil && token != "" {
 			return token, path
@@ -288,21 +300,26 @@ func storeKeyringCredential(account, token string) error {
 	return err
 }
 
-func readStoredCredential(account string, filePaths []string) string {
+func readStoredCredential(account string, filePaths []string, mode credentialMode) string {
+	// Without file fallback, a legacy token is usable only after a verified
+	// keyring migration. A read-only check must not try to perform one.
+	if mode == inspectOnly && !credentialFileFallbackAllowed {
+		return readKeyringCredential(account)
+	}
 	// On Linux the current fallback file can be newer than the system
 	// credential store, so it is read first. Legacy files are only migration
 	// sources and never replace a token the store already holds.
 	var token, sourcePath string
 	legacyPaths := filePaths
 	if credentialFileFallbackAllowed {
-		token, sourcePath = readFileCredential(filePaths[:1])
+		token, sourcePath = readFileCredential(filePaths[:1], mode)
 		legacyPaths = filePaths[1:]
 	}
 
 	if token == "" {
 		if stored := readKeyringCredential(account); stored != "" {
 			if !credentialFileFallbackAllowed {
-				fileToken, _ := readFileCredential(filePaths)
+				fileToken, _ := readFileCredential(filePaths, mode)
 				if fileToken != "" && fileToken != stored {
 					fmt.Fprintln(os.Stderr, "Warning: a legacy credential file differs from the system credential store and was retained for manual review")
 					return stored
@@ -318,10 +335,10 @@ func readStoredCredential(account string, filePaths []string) string {
 	}
 
 	if token == "" {
-		token, sourcePath = readFileCredential(legacyPaths)
+		token, sourcePath = readFileCredential(legacyPaths, mode)
 	}
-	if token == "" {
-		return ""
+	if token == "" || mode == inspectOnly {
+		return token
 	}
 
 	if err := storeKeyringCredential(account, token); err == nil {
@@ -377,10 +394,11 @@ func storeCredential(account, fallbackPath, token string, obsoletePaths []string
 // ReadStoredToken reads the SeaTable token from the system credential store.
 // Existing file credentials are migrated automatically.
 func ReadStoredToken() string {
-	return readStoredCredential(
-		seaTableCredentialAccount,
-		append([]string{credentialFilePath()}, legacyCredentialFilePaths()...),
-	)
+	return storedAPIToken(migrate)
+}
+
+func storedAPIToken(mode credentialMode) string {
+	return readStoredCredential(seaTableCredentialAccount, append([]string{credentialFilePath()}, legacyCredentialFilePaths()...), mode)
 }
 
 func StoreToken(token string) error {
@@ -452,15 +470,25 @@ func GetAPIToken() string {
 //  2. CRANTTABLE_TOKEN environment variable
 //  3. CRANTTABLE_TOKEN_FILE environment variable (path to a file containing the token)
 func LookupAPIToken() (token, source string) {
-	if token := ReadStoredToken(); token != "" {
-		return token, storedCredentialSource
+	return lookupToken(ReadStoredToken(), "CRANTTABLE_TOKEN")
+}
+
+// InspectAPIToken looks up the SeaTable token without modifying credentials.
+func InspectAPIToken() (token, source string) {
+	return lookupToken(storedAPIToken(inspectOnly), "CRANTTABLE_TOKEN")
+}
+
+func lookupToken(stored, variable string) (token, source string) {
+	if stored != "" {
+		return stored, storedCredentialSource
 	}
-	if token := strings.TrimSpace(os.Getenv("CRANTTABLE_TOKEN")); token != "" {
-		return token, "CRANTTABLE_TOKEN"
+	if token := strings.TrimSpace(os.Getenv(variable)); token != "" {
+		return token, variable
 	}
-	if path := os.Getenv("CRANTTABLE_TOKEN_FILE"); path != "" {
+	fileVariable := variable + "_FILE"
+	if path := os.Getenv(fileVariable); path != "" {
 		if token := readTokenFile(path); token != "" {
-			return token, "CRANTTABLE_TOKEN_FILE"
+			return token, fileVariable
 		}
 	}
 	return "", ""
@@ -487,10 +515,11 @@ func legacyCAVECredentialFilePaths() []string {
 // ReadStoredCAVEToken reads the CAVE token from the system credential store.
 // Existing file credentials are migrated automatically.
 func ReadStoredCAVEToken() string {
-	return readStoredCredential(
-		caveCredentialAccount,
-		append([]string{caveCredentialFilePath()}, legacyCAVECredentialFilePaths()...),
-	)
+	return storedCAVEToken(migrate)
+}
+
+func storedCAVEToken(mode credentialMode) string {
+	return readStoredCredential(caveCredentialAccount, append([]string{caveCredentialFilePath()}, legacyCAVECredentialFilePaths()...), mode)
 }
 
 // StoreCAVEToken stores a CAVE token in the system credential store.
@@ -517,18 +546,12 @@ func GetCAVEToken() string {
 // from, named as in CAVETokenSources, so a message can say which token a
 // server rejected without showing it.
 func LookupCAVEToken() (token, source string) {
-	if token := ReadStoredCAVEToken(); token != "" {
-		return token, storedCredentialSource
-	}
-	if token := strings.TrimSpace(os.Getenv("CAVE_TOKEN")); token != "" {
-		return token, "CAVE_TOKEN"
-	}
-	if path := os.Getenv("CAVE_TOKEN_FILE"); path != "" {
-		if token := readTokenFile(path); token != "" {
-			return token, "CAVE_TOKEN_FILE"
-		}
-	}
-	return "", ""
+	return lookupToken(ReadStoredCAVEToken(), "CAVE_TOKEN")
+}
+
+// InspectCAVEToken looks up the CAVE token without modifying credentials.
+func InspectCAVEToken() (token, source string) {
+	return lookupToken(storedCAVEToken(inspectOnly), "CAVE_TOKEN")
 }
 
 // CAVETokenSources names the places GetCAVEToken looks, in order.
@@ -547,7 +570,11 @@ func caveGlobalCredentialFilePath() string {
 // ReadStoredCAVEGlobalToken reads the global CAVE token from the system
 // credential store.
 func ReadStoredCAVEGlobalToken() string {
-	return readStoredCredential(caveGlobalCredentialAccount, []string{caveGlobalCredentialFilePath()})
+	return storedCAVEGlobalToken(migrate)
+}
+
+func storedCAVEGlobalToken(mode credentialMode) string {
+	return readStoredCredential(caveGlobalCredentialAccount, []string{caveGlobalCredentialFilePath()}, mode)
 }
 
 // StoreCAVEGlobalToken stores a global CAVE token in the system credential
@@ -565,16 +592,17 @@ func StoreCAVEGlobalToken(token string) error {
 //  4. caveclient's token file for the server,
 //     ~/.cloudvolume/secrets/global.daf-apis.com-cave-secret.json
 func LookupCAVEGlobalToken() (token, source string) {
-	if token := ReadStoredCAVEGlobalToken(); token != "" {
-		return token, storedCredentialSource
-	}
-	if token := strings.TrimSpace(os.Getenv("CAVE_GLOBAL_TOKEN")); token != "" {
-		return token, "CAVE_GLOBAL_TOKEN"
-	}
-	if path := os.Getenv("CAVE_GLOBAL_TOKEN_FILE"); path != "" {
-		if token := readTokenFile(path); token != "" {
-			return token, "CAVE_GLOBAL_TOKEN_FILE"
-		}
+	return lookupGlobalToken(ReadStoredCAVEGlobalToken())
+}
+
+// InspectCAVEGlobalToken looks up the global token without modifying credentials.
+func InspectCAVEGlobalToken() (token, source string) {
+	return lookupGlobalToken(storedCAVEGlobalToken(inspectOnly))
+}
+
+func lookupGlobalToken(stored string) (token, source string) {
+	if token, source := lookupToken(stored, "CAVE_GLOBAL_TOKEN"); token != "" {
+		return token, source
 	}
 	path := caveClientTokenPath(caveGlobalAuthHost)
 	if token := readCAVEClientToken(path); token != "" {

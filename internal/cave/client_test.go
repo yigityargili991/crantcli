@@ -26,7 +26,7 @@ func testClient(t *testing.T, handler http.Handler) *Client {
 }
 
 func TestNewClientWithTokenTrimsWhitespace(t *testing.T) {
-	c, err := newClientWithToken(" \t\r\ntest-token\r\n ")
+	c, err := NewClientWithToken(" \t\r\ntest-token\r\n ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestNewClientWithTokenRejectsMalformedCredentials(t *testing.T) {
 		{"paste escape", "\x1b[200~secret-value\x1b[201~", "embedded whitespace or control characters"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			client, err := newClientWithToken(tt.token)
+			client, err := NewClientWithToken(tt.token)
 			if client != nil || err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("NewClient error = %v, want %q and no client", err, tt.want)
 			}

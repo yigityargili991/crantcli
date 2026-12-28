@@ -10,6 +10,7 @@ crantcli add --cell-type ER --state "https://spelunker.cave-explorer.org/#!..."
 ```
 
 An existing file takes precedence even if its filename contains URL-like text.
+State files and piped JSON are limited to 64 MiB, including whitespace.
 
 A link from the viewer's **Share** button works too, in the clipboard or with
 `--state`: crantcli fetches the state it points to.
@@ -108,7 +109,12 @@ crantcli change-def-state --builtin > crant-scene.json
 
 ## Understand output behavior
 
-With `--output`, the result is always JSON written to that file. Without it:
+With `--output`, the result is JSON written to that file. For regular files,
+crantcli writes the complete result before replacing the destination. This
+requires write access to the containing directory and space for the new file.
+Other hard links to the old file still show its previous contents.
+
+Without `--output`:
 
 | Input source | Default output |
 | --- | --- |

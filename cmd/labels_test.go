@@ -415,6 +415,22 @@ func TestLabelsCleanDeletesAndReports(t *testing.T) {
 	}
 }
 
+func TestLabelsRejectNegativeCleanupAges(t *testing.T) {
+	calls := stubLabelsClean(t, 0, 0)
+	_, _, err := runLabelsCommandForTest(t, "--clean", "--older-than=-1h")
+	if err == nil || !strings.Contains(err.Error(), "--older-than") || len(*calls) != 0 {
+		t.Fatalf("negative --older-than: error = %v, cleaner calls = %v", err, *calls)
+	}
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	var out bytes.Buffer
+	if _, err := prepareLabelPublishing(&out, -time.Hour, "hook"); err == nil || !strings.Contains(err.Error(), "--labels-ttl") {
+		t.Fatalf("negative --labels-ttl: error = %v", err)
+	}
+}
+
 func TestLabelsCleanDefaultsToEnvironmentHook(t *testing.T) {
 	t.Setenv("CRANT_LABELS_HOOK", "env-hook")
 	calls := stubLabelsClean(t, 0, 0)

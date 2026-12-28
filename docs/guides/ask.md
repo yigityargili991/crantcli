@@ -17,7 +17,7 @@ crantcli add --cell-type PEN --color-by proofread --replace
 Run it? [y/N]
 ```
 
-Answer `y` to run the suggestion. Anything else stops without running it.
+Answer `y` or `yes` to run the suggestion. Press Enter to decline.
 
 ## Install the model
 
@@ -55,8 +55,8 @@ crantcli ask --yes "edit history of 576460752669867599 as json"
 crantcli ask --refresh "show the ER4 neurons"
 ```
 
-`ask` never runs a command unless you confirm it or pass `--yes`. Without a
-terminal it only prints the suggestion.
+Without a terminal, `ask` prints the suggestion without running it unless you
+pass `--yes`. Use `--print` to prevent execution even with `--yes`.
 
 ## What it understands
 

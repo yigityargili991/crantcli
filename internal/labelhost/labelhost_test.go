@@ -182,6 +182,55 @@ func TestClean_AllIgnoresAge(t *testing.T) {
 	}
 }
 
+func TestCleanProtectsRepublishedHookHandle(t *testing.T) {
+	base := time.Date(2026, 6, 21, 12, 0, 0, 0, time.UTC)
+	withManifest(t, base)
+	source := hookSource("shared")
+	alias := source
+	alias.URL = "https://hook.example/old/|neuroglancer-precomputed:"
+	recordAt(t, base.Add(-2*time.Hour), source, alias)
+	recordAt(t, base, source)
+
+	var calls []string
+	run = func(_ []byte, name string, args ...string) ([]byte, error) {
+		calls = append(calls, strings.Join(args, " "))
+		return nil, nil
+	}
+	if deleted, kept, err := Clean(false, time.Hour, "hook"); err != nil || deleted != 0 || kept != 2 || len(calls) != 0 {
+		t.Fatalf("fresh handle: deleted=%d kept=%d err=%v calls=%v", deleted, kept, err, calls)
+	}
+	nowFunc = func() time.Time { return base.Add(2 * time.Hour) }
+	if _, kept, err := Clean(false, time.Hour, "hook"); err != nil || kept != 0 || !slices.Equal(calls, []string{"clean shared"}) {
+		t.Fatalf("expired handle: kept=%d err=%v calls=%v", kept, err, calls)
+	}
+	if got := RetiredURLs(); !slices.Equal(got, []string{alias.URL, source.URL}) {
+		t.Errorf("retired = %v, want both URLs in publication order", got)
+	}
+}
+
+func TestCleanWarnsAboutFailedDeletesAndKeepsThemForRetry(t *testing.T) {
+	base := time.Date(2026, 6, 21, 12, 0, 0, 0, time.UTC)
+	withManifest(t, base)
+	var warnings bytes.Buffer
+	warnOut = &warnings
+	t.Cleanup(func() { warnOut = os.Stderr })
+	recordAt(t, base, gistSource("bad"), hookSource("hook"), gistSource("ok"))
+	stubRun(map[string]string{"bad": "HTTP 502: Bad Gateway"})
+
+	deleted, kept, err := Clean(true, 0, "")
+	if err != nil || deleted != 1 || kept != 2 {
+		t.Fatalf("deleted=%d kept=%d err=%v", deleted, kept, err)
+	}
+	for _, want := range []string{"HTTP 502", "no --labels-hook configured"} {
+		if !strings.Contains(warnings.String(), want) {
+			t.Errorf("warnings = %q, want %q", warnings.String(), want)
+		}
+	}
+	if got := manifestIDs(t); !slices.Equal(got, []string{"bad", "hook"}) {
+		t.Errorf("remaining = %v, want the failed gist and hook", got)
+	}
+}
+
 func TestPublishHook(t *testing.T) {
 	withManifest(t, time.Now())
 	var gotStdin []byte
@@ -406,6 +455,16 @@ func TestPublishGistReportsFailedRollback(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %q, want it to contain %q", err, want)
 		}
+	}
+	if got := manifestIDs(t); !slices.Equal(got, []string{"abc123"}) {
+		t.Fatalf("remaining = %v, want failed rollback tracked for retry", got)
+	}
+	calls := stubGist(t, "", nil, nil)
+	if deleted, kept, err := Clean(true, 0, ""); err != nil || deleted != 1 || kept != 0 {
+		t.Fatalf("retry: deleted=%d kept=%d err=%v", deleted, kept, err)
+	}
+	if got := argvs(calls()); !reflect.DeepEqual(got, [][]string{deleteArgv}) {
+		t.Fatalf("retry calls = %q, want a delete of abc123", got)
 	}
 }
 
@@ -748,6 +807,22 @@ func TestRetireKeepsNewestURLs(t *testing.T) {
 		if r.URL == again {
 			t.Fatalf("%q is listed twice", again)
 		}
+	}
+}
+
+func TestRetireKeepsLastOccurrenceWithinCleanup(t *testing.T) {
+	withManifest(t, time.Now())
+	deleted := make([]entry, maxRetired+2)
+	for i := range deleted {
+		deleted[i].URL = fmt.Sprintf("https://hook.example/%d/", i)
+	}
+	deleted[maxRetired+1].URL = deleted[0].URL
+	if err := retire(deleted); err != nil {
+		t.Fatal(err)
+	}
+	got := retiredLedgerURLs(t)
+	if len(got) != maxRetired || got[0] != deleted[2].URL || got[len(got)-1] != deleted[0].URL {
+		t.Fatal("a reused URL must displace the oldest other URL, not be forgotten")
 	}
 }
 

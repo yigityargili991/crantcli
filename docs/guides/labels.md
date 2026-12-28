@@ -112,6 +112,10 @@ crantcli labels --clean --older-than 24h
 crantcli labels --clean --all
 ```
 
+Cleanup ages cannot be negative. If deletion fails, crantcli warns and keeps
+the source tracked for the next cleanup. If a custom publisher reuses a handle,
+its age is measured from the latest publication.
+
 !!! danger "Cleanup changes saved scenes"
     Deleting a published source removes labels from every saved or shared state that still references it. Segment IDs remain, but their generated labels no longer load.
 

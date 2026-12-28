@@ -36,6 +36,7 @@ func (f *fakeAskEngine) Close() error                                    { f.clo
 // and the fake engine. Commands run without a terminal unless a test says so.
 func setupAskTest(t *testing.T) (string, *fakeAskEngine) {
 	t.Helper()
+	t.Setenv("CRANTCLI_ASK_MODEL", "")
 	cache := t.TempDir()
 	engine := &fakeAskEngine{out: " add --cell-type PEN"}
 	saved := []func(){}
@@ -273,6 +274,7 @@ func TestAskRunGate(t *testing.T) {
 	}{
 		{name: "no terminal", args: nil, wantErr: "Not running it"},
 		{name: "yes flag", args: []string{"--yes"}, wantRun: true},
+		{name: "print overrides yes", args: []string{"--yes", "--print"}},
 		{name: "confirmed", terminal: true, input: "y\n", wantRun: true},
 		{name: "declined", terminal: true, input: "n\n"},
 		{name: "enter declines", terminal: true, input: "\n"},
@@ -317,6 +319,23 @@ func TestAskModelPathErrors(t *testing.T) {
 	}
 	if _, _, err := executeAsk(t, "ask"); err == nil {
 		t.Error("ask without a request should fail")
+	}
+}
+
+func TestAskInvalidModelPaths(t *testing.T) {
+	cache, _ := setupAskTest(t)
+	if _, _, err := executeAsk(t, "ask", "--model", t.TempDir(), "show PEN"); err == nil || !strings.Contains(err.Error(), "regular file") {
+		t.Errorf("directory passed as model: %v", err)
+	}
+	dir := askModelDir(cache)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ask.ModelPath(dir, ask.CurrentModel), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeAsk(t, "ask", "--download"); err == nil || !strings.Contains(err.Error(), "non-empty") {
+		t.Errorf("empty cache file reported as installed: %v", err)
 	}
 }
 
@@ -463,7 +482,8 @@ func TestAskConfirm(t *testing.T) {
 		{"YES\n", false, true},
 		{"\n", true, true},
 		{"\n", false, false},
-		{"", true, true},
+		{"", true, false},
+		{"y", false, false},
 		{"n\n", true, false},
 		{"maybe\n", true, false},
 	}

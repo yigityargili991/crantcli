@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -187,33 +188,39 @@ func InstallModel(dir string, m Model, baseID string, download func() (io.ReadCl
 		return "", fmt.Errorf("creating ask cache directory: %w", err)
 	}
 
-	encPath := filepath.Join(dir, m.Asset+".part")
-	defer os.Remove(encPath)
-	body, err := download()
+	encPath, err := writeHashed(dir, m.AssetSHA256, func(dst io.Writer) error {
+		body, err := download()
+		if err != nil {
+			return err
+		}
+		defer body.Close()
+		var src io.Reader = body
+		if m.Size > 0 {
+			src = io.LimitReader(body, m.Size+1)
+		}
+		_, err = io.Copy(dst, &progressReader{r: src, progress: progress})
+		return err
+	})
 	if err != nil {
 		return "", fmt.Errorf("downloading the raider model: %w", err)
 	}
-	if err := writeHashed(encPath, &progressReader{r: body, progress: progress}, m.AssetSHA256); err != nil {
-		body.Close()
-		return "", fmt.Errorf("downloading the raider model: %w", err)
-	}
-	body.Close()
+	defer os.Remove(encPath)
 
 	enc, err := os.Open(encPath)
 	if err != nil {
 		return "", err
 	}
 	defer enc.Close()
-	plainPath := ModelPath(dir, m) + ".part"
-	defer os.Remove(plainPath)
-	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(DecryptModel(pw, enc, key)) }()
-	if err := writeHashed(plainPath, pr, m.ModelSHA256); err != nil {
+	plainPath, err := writeHashed(dir, m.ModelSHA256, func(dst io.Writer) error {
+		return DecryptModel(dst, enc, key)
+	})
+	if err != nil {
 		if errors.Is(err, ErrWrongBase) {
 			return "", ErrWrongBase
 		}
 		return "", fmt.Errorf("unlocking the raider model: %w", err)
 	}
+	defer os.Remove(plainPath)
 	path := ModelPath(dir, m)
 	if err := os.Rename(plainPath, path); err != nil {
 		return "", err
@@ -222,34 +229,50 @@ func InstallModel(dir string, m Model, baseID string, download func() (io.ReadCl
 	return path, nil
 }
 
-// writeHashed copies r to path and fails unless the copy has the wanted SHA-256.
-func writeHashed(path string, r io.Reader, want string) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+// writeHashed stages one private file per install. The caller owns the file
+// only after the writer, close and checksum have all succeeded.
+func writeHashed(dir, want string, write func(io.Writer) error) (string, error) {
+	f, err := os.CreateTemp(dir, ".raider-*.part")
 	if err != nil {
-		return err
+		return "", err
 	}
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(f, h), r); err != nil {
-		f.Close()
-		return err
+	err = write(io.MultiWriter(f, h))
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
 	}
-	if err := f.Close(); err != nil {
-		return err
+	if err == nil {
+		if got := hex.EncodeToString(h.Sum(nil)); got != want {
+			err = fmt.Errorf("checksum mismatch (got %s, want %s)", got, want)
+		}
 	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != want {
-		return fmt.Errorf("checksum mismatch (got %s, want %s)", got, want)
+	if err != nil {
+		os.Remove(f.Name())
+		return "", err
 	}
-	return nil
+	return f.Name(), nil
 }
 
 func removeOldModels(dir string, keep Model) {
+	current, err := strconv.ParseUint(strings.TrimPrefix(keep.Version, "v"), 10, 64)
+	if err != nil {
+		return
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasPrefix(name, "raider-") && name != keep.File && !e.IsDir() {
+		version, ok := strings.CutPrefix(name, "raider-135m-v")
+		if !ok || !e.Type().IsRegular() {
+			continue
+		}
+		number, ok := strings.CutSuffix(version, "-q8_0.gguf")
+		if !ok {
+			continue
+		}
+		if n, err := strconv.ParseUint(number, 10, 64); err == nil && n < current {
 			os.Remove(filepath.Join(dir, name))
 		}
 	}
