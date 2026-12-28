@@ -5,6 +5,7 @@ package ask
 
 import (
 	"fmt"
+	"path/filepath"
 	"runtime"
 
 	llama "github.com/goccy/go-llama"
@@ -19,11 +20,15 @@ type Engine struct {
 
 // LoadEngine loads the model at path.
 func LoadEngine(path string) (*Engine, error) {
-	l, err := llama.New()
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolving ask model path %s: %w", path, err)
+	}
+	l, err := llama.New(llama.WithPreopenDir(filepath.Dir(abs)))
 	if err != nil {
 		return nil, fmt.Errorf("starting the model runtime: %w", err)
 	}
-	m, err := l.LoadModel(path)
+	m, err := l.LoadModel(filepath.Base(abs))
 	if err != nil {
 		l.Close()
 		return nil, fmt.Errorf("loading ask model %s: %w", path, err)

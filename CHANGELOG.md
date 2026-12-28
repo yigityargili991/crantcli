@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.23.2 - 2026-12-28
+
+### Fixed
+
+- `ask` now loads the local model on Windows instead of failing to open the
+  model file path.
+
 ## v0.23.1 - 2026-12-28
 
 ### Fixed
