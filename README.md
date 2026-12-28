@@ -141,7 +141,8 @@ make test
 make build
 ```
 
-Documentation contributors can install `requirements-docs.txt`, then run:
+Documentation contributors can install the pinned Zensical toolchain from
+`requirements-docs.txt`, then run:
 
 ```bash
 make docs-serve
