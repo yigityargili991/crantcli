@@ -1,0 +1,129 @@
+[project]
+site_name = "crantcli"
+site_description = "Query CRANT neurons, build Neuroglancer scenes, and verify CAVE root IDs from the terminal."
+site_url = "https://yigityargili991.github.io/crantcli/"
+repo_name = "yigityargili991/crantcli"
+repo_url = "https://github.com/yigityargili991/crantcli"
+edit_uri = "edit/main/docs/"
+copyright = 'Built for the Clonal Raider Ant Connectome community. Typeface: <a href="https://typeof.net/Iosevka/">Iosevka</a> by Renzhi Li, licensed under the <a href="https://openfontlicense.org/">SIL Open Font License 1.1</a>.'
+
+extra_css = [
+  "stylesheets/extra.css",
+]
+
+nav = [
+  { "Home" = "index.md" },
+  { "Get started" = [
+    { "Overview" = "getting-started/index.md" },
+    { "Install" = "getting-started/install.md" },
+    { "Configure access" = "getting-started/configure.md" },
+    { "Build your first scene" = "getting-started/first-scene.md" },
+  ] },
+  { "Guides" = [
+    { "Explore the dataset" = "guides/explore.md" },
+    { "Query and group neurons" = "guides/query.md" },
+    { "Color a scene" = "guides/color.md" },
+    { "Work with states" = "guides/states.md" },
+    { "Check CAVE freshness" = "guides/cave.md" },
+    { "Label a scene" = "guides/labels.md" },
+    { "Ask in plain English" = "guides/ask.md" },
+  ] },
+  { "Concepts" = [
+    { "CRANT classifications" = "concepts/classifications.md" },
+    { "Root IDs and CAVE" = "concepts/root-ids.md" },
+    { "State resolution" = "concepts/state-resolution.md" },
+  ] },
+  { "Command reference" = [
+    { "Overview" = "reference/index.md" },
+    { "crantcli" = "reference/commands/crantcli.md" },
+    { "add" = "reference/commands/crantcli_add.md" },
+    { "ask" = "reference/commands/crantcli_ask.md" },
+    { "cave-history" = "reference/commands/crantcli_cave-history.md" },
+    { "change-def-state" = "reference/commands/crantcli_change-def-state.md" },
+    { "check-cave" = "reference/commands/crantcli_check-cave.md" },
+    { "completion" = "reference/commands/crantcli_completion.md" },
+    { "doctor" = "reference/commands/crantcli_doctor.md" },
+    { "inspect" = "reference/commands/crantcli_inspect.md" },
+    { "labels" = "reference/commands/crantcli_labels.md" },
+    { "list" = "reference/commands/crantcli_list.md" },
+    { "root-info" = "reference/commands/crantcli_root-info.md" },
+    { "setup" = "reference/commands/crantcli_setup.md" },
+    { "side-check" = "reference/commands/crantcli_side-check.md" },
+    { "update" = "reference/commands/crantcli_update.md" },
+    { "Completion shells" = [
+      { "Bash" = "reference/commands/crantcli_completion_bash.md" },
+      { "Fish" = "reference/commands/crantcli_completion_fish.md" },
+      { "PowerShell" = "reference/commands/crantcli_completion_powershell.md" },
+      { "Zsh" = "reference/commands/crantcli_completion_zsh.md" },
+    ] },
+  ] },
+  { "Help" = [
+    { "Troubleshooting" = "help/troubleshooting.md" },
+    { "Shell completion" = "help/shell-completion.md" },
+  ] },
+  { "Contribute" = [
+    { "Development" = "development.md" },
+  ] },
+]
+
+[project.theme]
+language = "en"
+variant = "classic"
+font = false
+features = [
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.tracking",
+  "navigation.sections",
+  "navigation.indexes",
+  "navigation.footer",
+  "toc.follow",
+  "search.highlight",
+  "content.code.copy",
+  "content.code.annotate",
+  "content.tabs.link",
+]
+
+[project.theme.icon]
+logo = "material/graph-outline"
+repo = "fontawesome/brands/github"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "crant"
+toggle.icon = "material/weather-night"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "material/weather-sunny"
+toggle.name = "Switch to light mode"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/yigityargili991/crantcli"
+name = "crantcli on GitHub"
+
+[project.validation]
+invalid_links = true
+invalid_link_anchors = true
+absolute_links_relative_to_docs = true
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.snippets = {}
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true

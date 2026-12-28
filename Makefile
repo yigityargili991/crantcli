@@ -23,12 +23,12 @@ docs-generate:
 	go run ./tools/docgen
 
 docs-serve: docs-generate
-	mkdocs serve
+	zensical serve
 
 docs-build: docs-generate
-	mkdocs build --strict
+	zensical build --strict
 
 docs-check: docs-generate
 	git diff --exit-code -- docs/reference/commands
 	test -z "$$(git ls-files --others --exclude-standard docs/reference/commands)"
-	mkdocs build --strict
+	zensical build --clean --strict

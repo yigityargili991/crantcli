@@ -7,7 +7,6 @@ dist/
 **/.DS_Store
 /.claude
 /site/
+/.cache/
 /.venv-docs/
 /.idea
-__pycache__/
-*.pyc

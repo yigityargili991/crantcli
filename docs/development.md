@@ -39,12 +39,14 @@ trained in the private `raider-training` repository. To publish a new version
 
 ## Work on the documentation
 
-Create a Python environment and install the pinned documentation dependencies:
+The site is built by Zensical using the `classic` theme variant and
+`zensical.toml`. Create a Python environment and install the pinned
+documentation dependencies:
 
 ```bash
 python3 -m venv .venv-docs
 source .venv-docs/bin/activate
-python -m pip install -r requirements-docs.txt
+python -m pip install --require-hashes -r requirements-docs.txt
 ```
 
 To update the documentation toolchain, edit `requirements-docs.in` and rebuild
