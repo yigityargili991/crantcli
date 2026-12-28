@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.23.1 - 2026-12-28
 
 ### Fixed
 
@@ -11,9 +11,14 @@
   incomplete writes.
 - Reject negative label cleanup ages, protect republished hook sources, and
   warn about failed deletions while keeping them tracked for retry.
-- `ask` no longer treats interrupted prompts as approval, reports empty files
-  and directories as invalid models, and leaves newer models, other downloads,
-  and unrelated files alone when installing an update.
+- `ask` treats interrupted prompts as a refusal and rejects empty model files
+  and directories. Installing a model leaves newer versions, other downloads,
+  and unrelated files alone.
+
+### Changed
+
+- The documentation site now uses Zensical. Existing page URLs are unchanged,
+  and long command examples wrap on narrow screens.
 
 ## v0.23.0 - 2026-12-09
 
